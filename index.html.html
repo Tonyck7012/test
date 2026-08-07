@@ -2,11 +2,10 @@
 <html lang="zh-HK">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>飛機路線追蹤 - 航班資訊版</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
-        /* ===== 樣式保持不變（為節省篇幅，此處略去重複樣式）===== */
         :root {
             --bg: #1a1d23;
             --panel: #21252b;
@@ -17,10 +16,12 @@
             --success: #4ec98b;
             --card: #282c35;
             --gold: #ffd700;
+            --sidebar-width: 420px;
+            --sidebar-width-mobile: 100vw;
         }
         * { margin:0; padding:0; box-sizing:border-box; }
         body {
-            font-family: 'Segoe UI', system-ui, sans-serif;
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
             background: var(--bg);
             color: var(--text);
             height: 100vh;
@@ -28,194 +29,460 @@
             overflow: hidden;
             display: flex;
         }
-        #map-container { flex:1; position:relative; }
-        #map { width:100%; height:100%; background:#1a1d23; }
+        #map-container {
+            flex: 1;
+            position: relative;
+            height: 100%;
+        }
+        #map {
+            width: 100%;
+            height: 100%;
+            background: #1a1d23;
+        }
+        /* 狀態列 */
         #status-bar {
-            position: absolute; top:16px; left:50%; transform:translateX(-50%);
-            background:var(--panel); border:1px solid var(--border); border-radius:20px;
-            padding:8px 18px; display:flex; align-items:center; gap:10px;
-            z-index:1000; font-size:13px; color:#a0a4b0; pointer-events:none;
-            max-width:90%; white-space:nowrap;
+            position: absolute;
+            top: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 6px 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            z-index: 1000;
+            font-size: 12px;
+            color: #a0a4b0;
+            pointer-events: none;
+            max-width: 92%;
+            white-space: nowrap;
+            backdrop-filter: blur(4px);
         }
-        #status-bar.error { border-color:var(--danger); color:#ff9a9a; }
-        #status-bar.success { border-color:var(--success); color:#b2ffb2; }
+        #status-bar.error { border-color: var(--danger); color: #ff9a9a; }
+        #status-bar.success { border-color: var(--success); color: #b2ffb2; }
         .spinner {
-            width:18px; height:18px; border:2px solid var(--border);
-            border-top-color:var(--accent); border-radius:50%;
-            animation:spin 0.8s linear infinite;
+            width: 16px;
+            height: 16px;
+            border: 2px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            flex-shrink: 0;
         }
-        @keyframes spin { to { transform:rotate(360deg); } }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* 側邊欄 ———— 桌面版 */
         #sidebar {
-            width:420px; background:var(--panel); border-left:1px solid var(--border);
-            display:flex; flex-direction:column; z-index:10;
-            transition:transform 0.3s, width 0.3s, min-width 0.3s;
-            min-width:300px;
+            width: var(--sidebar-width);
+            background: var(--panel);
+            border-left: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            z-index: 10;
+            transition: transform 0.3s ease, width 0.3s ease, min-width 0.3s ease;
+            min-width: 300px;
+            height: 100%;
+            position: relative;
         }
-        #sidebar.collapsed { transform:translateX(100%); width:0; min-width:0; }
+        #sidebar.collapsed {
+            transform: translateX(100%);
+            width: 0;
+            min-width: 0;
+            overflow: hidden;
+        }
+        /* 切換按鈕 (桌面版右上角) */
         #sidebar-toggle {
-            position:absolute; top:16px; right:16px; z-index:1001;
-            width:38px; height:38px; border-radius:50%;
-            background:var(--panel); border:1px solid var(--border);
-            color:var(--text); cursor:pointer; font-size:18px;
-            display:flex; align-items:center; justify-content:center;
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            z-index: 1001;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            color: var(--text);
+            cursor: pointer;
+            font-size: 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: 0.2s;
         }
+        #sidebar-toggle:hover { background: #2f3540; }
+
+        /* 側邊欄內部 */
         .sidebar-header {
-            padding:14px 16px; border-bottom:1px solid var(--border);
-            display:flex; justify-content:space-between; align-items:center; flex-shrink:0;
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
         }
-        .sidebar-header h2 { font-size:18px; }
-        .search-wrap { padding:8px 16px; border-bottom:1px solid var(--border); flex-shrink:0; }
+        .sidebar-header h2 { font-size: 18px; }
+        .search-wrap { padding: 8px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
         .search-input {
-            width:100%; padding:8px 14px; border-radius:20px;
-            border:1px solid var(--border); background:#1a1d25;
-            color:var(--text); font-size:13px; outline:none;
+            width: 100%;
+            padding: 8px 14px;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            background: #1a1d25;
+            color: var(--text);
+            font-size: 13px;
+            outline: none;
+            -webkit-appearance: none;
         }
-        .search-input:focus { border-color:var(--accent); }
+        .search-input:focus { border-color: var(--accent); }
         .tracked-list {
-            flex:1; overflow-y:auto; padding:6px 12px;
-            min-height:120px; max-height:35vh;
+            flex: 1;
+            overflow-y: auto;
+            padding: 6px 12px;
+            min-height: 100px;
+            max-height: 35vh;
         }
         .tracked-card {
-            background:var(--card); border:1px solid var(--border);
-            border-radius:8px; padding:10px 12px; cursor:pointer;
-            margin-bottom:6px; transition:0.2s;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            cursor: pointer;
+            margin-bottom: 6px;
+            transition: 0.2s;
+            touch-action: manipulation;
         }
-        .tracked-card:hover { border-color:#555; }
-        .tracked-card.selected { border-color:var(--accent); box-shadow:0 0 10px rgba(77,166,255,0.3); }
-        .btn {
-            padding:5px 14px; border-radius:14px; border:1px solid var(--border);
-            background:#1a1d25; color:var(--text); cursor:pointer;
-            font-size:12px; transition:0.2s; white-space:nowrap;
-        }
-        .btn:hover { background:#2f3540; }
-        .btn.accent { background:var(--accent); border-color:var(--accent); color:#fff; }
-        .btn.danger { color:var(--danger); border-color:var(--danger); }
-        .btn.gold { background:var(--gold); border-color:var(--gold); color:#1a1d23; font-weight:600; }
-        .btn.gold:hover { background:#f0c800; border-color:#f0c800; }
-        .btn.unit-toggle { border-color:var(--gold); color:var(--gold); font-weight:600; }
-        .btn.unit-toggle:hover { background:#ffd70022; border-color:#ffc000; color:#ffe066; }
-        .btn.unit-toggle.metric { border-color:#4ec98b; color:#4ec98b; }
-        .btn.unit-toggle.metric:hover { background:#4ec98b22; border-color:#3db874; color:#6fd9a0; }
-        .stat-badge { font-size:12px; color:#a0a4b0; margin-left:10px; }
-        .airport-tooltip {
-            background:var(--gold) !important; color:#1a1d23 !important;
-            border:none !important; font-weight:700; font-size:13px;
-            padding:4px 12px; border-radius:14px;
-            box-shadow:0 0 20px rgba(255,215,0,0.7); white-space:nowrap;
-        }
-        .airport-tooltip::before { border-top-color:var(--gold) !important; }
-        .aircraft-tooltip {
-            background:rgba(26,29,37,0.92) !important; color:#e0e0e0 !important;
-            border:1px solid rgba(255,255,255,0.3) !important;
-            font-size:11px; padding:3px 8px; border-radius:10px;
-            white-space:nowrap; font-family:'Segoe UI',monospace;
-            box-shadow:0 2px 6px rgba(0,0,0,0.5); pointer-events:none;
-        }
-        .aircraft-tooltip::before { border-top-color:rgba(255,255,255,0.3) !important; }
-        .aircraft-tooltip.tracked {
-            border-width:2px !important; font-weight:700; font-size:12px;
-            padding:4px 10px; box-shadow:0 0 14px rgba(0,0,0,0.7);
-        }
-        .aircraft-tooltip.tracked::before { border-top-color:inherit !important; }
+        .tracked-card:hover { border-color: #555; }
+        .tracked-card.selected { border-color: var(--accent); box-shadow: 0 0 10px rgba(77,166,255,0.3); }
 
+        /* 航班面板 */
         #flight-panel {
-            border-top:1px solid var(--border); flex-shrink:0;
-            background:var(--bg); max-height:44vh;
-            display:flex; flex-direction:column;
+            border-top: 1px solid var(--border);
+            flex-shrink: 0;
+            background: var(--bg);
+            max-height: 44vh;
+            display: flex;
+            flex-direction: column;
         }
         #flight-panel .panel-header {
-            padding:8px 16px; display:flex; align-items:center; gap:8px;
-            cursor:pointer; user-select:none; background:var(--panel);
-            border-bottom:1px solid var(--border); flex-shrink:0;
+            padding: 8px 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            cursor: pointer;
+            user-select: none;
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+            touch-action: manipulation;
         }
-        #flight-panel .panel-header:hover { background:#2a2e38; }
-        #flight-panel .panel-header .arrow { transition:transform 0.25s; font-size:14px; }
-        #flight-panel .panel-header .arrow.open { transform:rotate(90deg); }
+        #flight-panel .panel-header:hover { background: #2a2e38; }
+        #flight-panel .panel-header .arrow { transition: transform 0.25s; font-size: 14px; }
+        #flight-panel .panel-header .arrow.open { transform: rotate(90deg); }
         #flight-panel .panel-body {
-            padding:10px 14px; overflow-y:auto; flex:1;
-            display:none; flex-direction:column; gap:6px;
+            padding: 10px 14px;
+            overflow-y: auto;
+            flex: 1;
+            display: none;
+            flex-direction: column;
+            gap: 6px;
         }
-        #flight-panel .panel-body.open { display:flex; }
+        #flight-panel .panel-body.open { display: flex; }
         .flight-search-row {
-            display:flex; gap:6px; flex-shrink:0;
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+            flex-wrap: wrap;
         }
         .flight-search-row input {
-            flex:1; padding:7px 12px; border-radius:16px;
-            border:1px solid var(--border); background:#1a1d25;
-            color:var(--text); font-size:13px; outline:none;
+            flex: 1;
+            min-width: 120px;
+            padding: 7px 12px;
+            border-radius: 16px;
+            border: 1px solid var(--border);
+            background: #1a1d25;
+            color: var(--text);
+            font-size: 13px;
+            outline: none;
         }
-        .flight-search-row input:focus { border-color:var(--gold); }
-        .flight-search-row .btn { padding:5px 14px; }
+        .flight-search-row input:focus { border-color: var(--gold); }
+        .flight-search-row .btn { padding: 5px 14px; }
+
         .flight-result {
-            margin-top:4px; display:flex; flex-direction:column;
-            gap:4px; font-size:13px;
+            margin-top: 4px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 13px;
         }
         .flight-result .route-line {
-            display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:4px 0;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            padding: 4px 0;
         }
-        .flight-result .route-line .stop-badge {
-            background:var(--card); padding:2px 10px; border-radius:12px;
-            font-size:11px; border:1px solid var(--border); color:#b0b4c0;
+        .flight-result .stop-badge {
+            background: var(--card);
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            border: 1px solid var(--border);
+            color: #b0b4c0;
         }
-        .flight-result .route-line .arrow-sym { color:var(--gold); font-weight:300; }
+        .flight-result .arrow-sym { color: var(--gold); font-weight: 300; }
         .flight-result .airport-tag {
-            background:#2a2e3a; padding:2px 10px; border-radius:12px;
-            font-size:12px; border-left:3px solid var(--gold);
+            background: #2a2e3a;
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            border-left: 3px solid var(--gold);
         }
-        .flight-result .airport-tag.dep { border-left-color:#4ec98b; }
-        .flight-result .airport-tag.arr { border-left-color:#e0556a; }
-        .flight-result .airport-tag.stop { border-left-color:#ffd93d; }
-        .flight-result .flight-meta { color:#888; font-size:11px; padding:2px 0; }
-        .flight-result .not-found { color:#ff9a9a; padding:8px 0; text-align:center; }
-        .flight-result .loading-text { color:#a0a4b0; padding:8px 0; text-align:center; }
-        .flight-result .clear-btn-wrap { margin-top:6px; display:flex; justify-content:flex-end; }
+        .flight-result .airport-tag.dep { border-left-color: #4ec98b; }
+        .flight-result .airport-tag.arr { border-left-color: #e0556a; }
+        .flight-result .airport-tag.stop { border-left-color: #ffd93d; }
+        .flight-result .flight-meta { color: #888; font-size: 11px; padding: 2px 0; }
+        .flight-result .not-found { color: #ff9a9a; padding: 8px 0; text-align: center; }
+        .flight-result .loading-text { color: #a0a4b0; padding: 8px 0; text-align: center; }
+        .flight-result .clear-btn-wrap { margin-top: 6px; display: flex; justify-content: flex-end; }
         .flight-result .detail-toggle-row {
-            display:flex; justify-content:space-between; align-items:center; gap:8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
         }
+
+        /* 通用按鈕 */
+        .btn {
+            padding: 5px 14px;
+            border-radius: 14px;
+            border: 1px solid var(--border);
+            background: #1a1d25;
+            color: var(--text);
+            cursor: pointer;
+            font-size: 12px;
+            transition: 0.2s;
+            white-space: nowrap;
+            touch-action: manipulation;
+            user-select: none;
+        }
+        .btn:hover { background: #2f3540; }
+        .btn.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .btn.danger { color: var(--danger); border-color: var(--danger); }
+        .btn.gold { background: var(--gold); border-color: var(--gold); color: #1a1d23; font-weight: 600; }
+        .btn.gold:hover { background: #f0c800; border-color: #f0c800; }
+        .btn.unit-toggle { border-color: var(--gold); color: var(--gold); font-weight: 600; }
+        .btn.unit-toggle:hover { background: #ffd70022; border-color: #ffc000; color: #ffe066; }
+        .btn.unit-toggle.metric { border-color: #4ec98b; color: #4ec98b; }
+        .btn.unit-toggle.metric:hover { background: #4ec98b22; border-color: #3db874; color: #6fd9a0; }
+
+        .stat-badge { font-size: 12px; color: #a0a4b0; margin-left: 10px; }
+
+        /* Tooltip 樣式 */
+        .airport-tooltip {
+            background: var(--gold) !important;
+            color: #1a1d23 !important;
+            border: none !important;
+            font-weight: 700;
+            font-size: 13px;
+            padding: 4px 12px;
+            border-radius: 14px;
+            box-shadow: 0 0 20px rgba(255, 215, 0, 0.7);
+            white-space: nowrap;
+        }
+        .airport-tooltip::before { border-top-color: var(--gold) !important; }
+        .aircraft-tooltip {
+            background: rgba(26, 29, 37, 0.92) !important;
+            color: #e0e0e0 !important;
+            border: 1px solid rgba(255, 255, 255, 0.3) !important;
+            font-size: 11px;
+            padding: 3px 8px;
+            border-radius: 10px;
+            white-space: nowrap;
+            font-family: 'Segoe UI', monospace;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+            pointer-events: none;
+        }
+        .aircraft-tooltip::before { border-top-color: rgba(255, 255, 255, 0.3) !important; }
+        .aircraft-tooltip.tracked {
+            border-width: 2px !important;
+            font-weight: 700;
+            font-size: 12px;
+            padding: 4px 10px;
+            box-shadow: 0 0 14px rgba(0, 0, 0, 0.7);
+        }
+        .aircraft-tooltip.tracked::before { border-top-color: inherit !important; }
+
+        /* 側邊欄底部 */
+        .sidebar-footer {
+            padding: 8px 14px;
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            flex-shrink: 0;
+            background: var(--panel);
+        }
+
+        /* 航線動畫 */
+        .flight-route-line {
+            stroke-dasharray: 10 8;
+            animation: dash-flow 1s linear infinite;
+        }
+        @keyframes dash-flow { to { stroke-dashoffset: -18; } }
+
+        /* 模態框 */
         .modal {
-            display:none; position:fixed; top:0; left:0;
-            width:100%; height:100%; background:rgba(0,0,0,0.7);
-            z-index:2000; align-items:center; justify-content:center;
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            z-index: 2000;
+            align-items: center;
+            justify-content: center;
         }
-        .modal.active { display:flex; }
+        .modal.active { display: flex; }
         .modal-content {
-            background:var(--panel); border:1px solid var(--border);
-            border-radius:12px; padding:24px; max-width:420px; width:90%;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px;
+            max-width: 420px;
+            width: 90%;
         }
         .modal input {
-            width:100%; padding:10px; border-radius:8px;
-            border:1px solid var(--border); background:#1a1d25;
-            color:#fff; margin:10px 0;
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: #1a1d25;
+            color: #fff;
+            margin: 10px 0;
         }
-        .sidebar-footer {
-            padding:8px 14px; border-top:1px solid var(--border);
-            display:flex; gap:6px; flex-wrap:wrap;
-            flex-shrink:0; background:var(--panel);
+
+        /* ===== 移動端專用 ===== */
+        /* 浮動側邊欄切換按鈕 (手機上顯示) */
+        .mobile-toggle-btn {
+            display: none;
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 2000;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            font-size: 28px;
+            box-shadow: 0 4px 16px rgba(77, 166, 255, 0.4);
+            cursor: pointer;
+            touch-action: manipulation;
+            transition: 0.2s;
+            align-items: center;
+            justify-content: center;
         }
-        .flight-route-line {
-            stroke-dasharray:10 8;
-            animation:dash-flow 1s linear infinite;
+        .mobile-toggle-btn:hover { background: #3d8ee6; }
+        .mobile-toggle-btn:active { transform: scale(0.92); }
+
+        /* 手機版響應式 */
+        @media (max-width: 768px) {
+            :root {
+                --sidebar-width: 100vw;
+            }
+            #sidebar {
+                position: fixed;
+                top: 0;
+                right: 0;
+                width: 85vw;
+                max-width: 400px;
+                height: 100%;
+                transform: translateX(100%);
+                border-left: 1px solid var(--border);
+                box-shadow: -4px 0 20px rgba(0, 0, 0, 0.6);
+                transition: transform 0.3s ease;
+                min-width: 0;
+            }
+            #sidebar.open {
+                transform: translateX(0);
+            }
+            /* 隱藏原有的桌面切換按鈕 */
+            #sidebar-toggle {
+                display: none;
+            }
+            /* 顯示浮動按鈕 */
+            .mobile-toggle-btn {
+                display: flex;
+            }
+            /* 調整內邊距 */
+            .sidebar-header h2 { font-size: 16px; }
+            .tracked-list {
+                max-height: 30vh;
+            }
+            #flight-panel {
+                max-height: 40vh;
+            }
+            #status-bar {
+                font-size: 11px;
+                padding: 4px 12px;
+                top: 8px;
+            }
+            .btn {
+                font-size: 11px;
+                padding: 4px 12px;
+            }
+            .flight-search-row input {
+                font-size: 12px;
+            }
+            /* 地圖全屏 */
+            #map-container {
+                width: 100%;
+            }
         }
-        @keyframes dash-flow { to { stroke-dashoffset:-18; } }
-        @media (max-width:720px) {
-            #sidebar { width:100vw; min-width:0; }
-            #sidebar.collapsed { transform:translateX(100%); }
-            #flight-panel .panel-body { max-height:30vh; }
-            .tracked-list { max-height:20vh; }
+
+        @media (max-width: 480px) {
+            #sidebar {
+                width: 92vw;
+                max-width: 360px;
+            }
+            .sidebar-header h2 { font-size: 15px; }
+            .stat-badge { font-size: 10px; }
+            .tracked-card { padding: 8px 10px; font-size: 12px; }
+            #flight-panel .panel-header { padding: 6px 12px; }
+            .flight-search-row .btn { font-size: 10px; padding: 4px 10px; }
         }
-        @media (max-width:480px) {
-            #status-bar { font-size:11px; padding:4px 12px; top:8px; }
-            .sidebar-header h2 { font-size:15px; }
-            .btn { font-size:10px; padding:3px 10px; }
+
+        /* 桌面版強制顯示側邊欄 (若屏幕夠寬) */
+        @media (min-width: 769px) {
+            #sidebar {
+                transform: none !important;
+                width: var(--sidebar-width);
+                position: relative;
+                border-left: 1px solid var(--border);
+            }
+            #sidebar.collapsed {
+                transform: translateX(100%);
+                width: 0;
+                overflow: hidden;
+            }
+            .mobile-toggle-btn {
+                display: none !important;
+            }
         }
     </style>
 </head>
 <body>
+    <!-- 地圖容器 -->
     <div id="map-container">
         <div id="map"></div>
         <div id="status-bar">
             <div class="spinner"></div><span id="status-text">初始化連線...</span>
         </div>
+        <!-- 桌面切換按鈕 (保留但隱藏在手機上) -->
         <button id="sidebar-toggle">☰</button>
     </div>
 
@@ -260,6 +527,9 @@
         </div>
     </div>
 
+    <!-- 移動端浮動按鈕 -->
+    <button class="mobile-toggle-btn" id="mobile-toggle-btn">☰</button>
+
     <!-- 代理設定 Modal -->
     <div class="modal" id="proxy-modal">
         <div class="modal-content">
@@ -288,6 +558,9 @@
             const flightApiInput = document.getElementById('flight-api-input');
             const btnUnitToggle = document.getElementById('btn-unit-toggle');
             const toggleInfoBtn = document.getElementById('toggle-info-btn');
+            const sidebar = document.getElementById('sidebar');
+            const sidebarToggle = document.getElementById('sidebar-toggle');
+            const mobileToggleBtn = document.getElementById('mobile-toggle-btn');
 
             let allAircraftStates = [];
             let trackedAircraft = {};
@@ -298,13 +571,60 @@
             let flightApiUrl = localStorage.getItem('flightApiUrl') || '';
 
             let useImperialUnits = localStorage.getItem('useImperialUnits') !== 'false';
-            let showLabels = true; // 預設顯示
+            let showLabels = true;
 
             const REFRESH_MS = 15000;
             const MAX_POS = 2000;
             const STORAGE_KEY = 'opensky_final_v2';
             const ROUTE_COLORS = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4da6ff', '#ff8c42', '#a66cff', '#ff5d8f', '#00d2ff'];
             let colorIdx = 0;
+
+            // ---------- 側邊欄切換邏輯 (響應式) ----------
+            function toggleSidebar(open) {
+                if (window.innerWidth <= 768) {
+                    // 手機模式：使用 open class
+                    if (open !== undefined) {
+                        sidebar.classList.toggle('open', open);
+                    } else {
+                        sidebar.classList.toggle('open');
+                    }
+                } else {
+                    // 桌面模式：使用 collapsed class
+                    if (open !== undefined) {
+                        sidebar.classList.toggle('collapsed', !open);
+                    } else {
+                        sidebar.classList.toggle('collapsed');
+                    }
+                }
+            }
+
+            // 監聽窗口大小變化，自動切換模式
+            function handleResize() {
+                const isMobile = window.innerWidth <= 768;
+                if (isMobile) {
+                    // 手機：強制關閉桌面 collapsed 狀態，用 open 控制
+                    sidebar.classList.remove('collapsed');
+                    // 如果側邊欄是打開的，保留 open；否則關閉 (默認關閉)
+                    if (!sidebar.classList.contains('open')) {
+                        // 可選：默認關閉，由用戶點擊打開
+                    }
+                } else {
+                    // 桌面：移除 open，用 collapsed 控制
+                    sidebar.classList.remove('open');
+                    // 默認展開（若之前被折疊則保持）
+                }
+                // 確保地圖大小更新
+                setTimeout(() => map.invalidateSize(), 200);
+            }
+
+            // 切換按鈕事件
+            sidebarToggle.addEventListener('click', toggleSidebar);
+            mobileToggleBtn.addEventListener('click', toggleSidebar);
+
+            // 窗口變化時調整
+            window.addEventListener('resize', handleResize);
+            // 初始化時執行一次
+            setTimeout(handleResize, 100);
 
             // ---------- 內置航班示例 ----------
             const SAMPLE_FLIGHTS = {
@@ -629,11 +949,8 @@
                     `<button onclick="window._toggleTrack('${icao}')" style="margin-top:4px;padding:4px 8px;background:${color||'#4da6ff'};border:none;border-radius:4px;color:#fff;cursor:pointer;">${trackLabel}</button>`;
             }
 
-            // 根據 showLabels 決定是否顯示文字
             function buildAircraftTooltipContent(state, isTracked, trackedData) {
-                if (!showLabels) {
-                    return ''; // 空字符串表示不顯示任何文字
-                }
+                if (!showLabels) return '';
                 let parts = [];
                 const callsign = state.callsign || state.icao24;
                 if (callsign) parts.push(callsign);
@@ -658,19 +975,16 @@
                 const newMarkers = {};
                 const processedIcaos = new Set();
 
-                // 處理追蹤飛機
                 for (const [icao, trackedData] of Object.entries(trackedAircraft)) {
                     processedIcaos.add(icao);
                     let state = allAircraftStates.find(s => s.icao24 === icao);
-                    let lat, lng, alt, vel, callsign, onGround, track;
+                    let lat, lng, alt, vel, callsign;
                     if (state && state.latitude != null) {
                         lat = state.latitude;
                         lng = state.longitude;
                         alt = state.baro_altitude;
                         vel = state.velocity;
                         callsign = state.callsign;
-                        onGround = state.on_ground;
-                        track = state.true_track;
                     } else if (trackedData.positions.length > 0) {
                         const lastPos = trackedData.positions[trackedData.positions.length - 1];
                         lat = lastPos.lat;
@@ -678,23 +992,18 @@
                         alt = lastPos.alt;
                         vel = lastPos.vel;
                         callsign = trackedData.callsign;
-                        onGround = lastPos.on_ground;
-                        track = lastPos.track;
                     } else continue;
-
                     const color = trackedData.routeColor;
                     const tooltipContent = buildAircraftTooltipContent({ callsign, baro_altitude: alt, velocity: vel,
                         icao24: icao }, true, trackedData);
                     const popupContent = buildPopupContent(icao, callsign, alt, vel, color);
 
-                    // 處理已存在的標記
                     if (aircraftMarkers[icao]) {
                         const marker = aircraftMarkers[icao];
                         marker.setLatLng([lat, lng]);
                         marker.setStyle({ fillColor: color, color: '#fff', weight: 2, radius: trackedData.is_active ?
                                 7 : 5, fillOpacity: trackedData.is_active ? 0.95 : 0.6 });
-                        // 更新 tooltip
-                        marker.unbindTooltip(); // 先解綁
+                        marker.unbindTooltip();
                         if (showLabels && tooltipContent) {
                             marker.bindTooltip(tooltipContent, { permanent: true, direction: 'top',
                                 className: 'aircraft-tooltip tracked', offset: [0, -10] });
@@ -703,7 +1012,6 @@
                         marker.bindPopup(popupContent);
                         newMarkers[icao] = marker;
                     } else {
-                        // 創建新標記
                         const marker = L.circleMarker([lat, lng], { radius: trackedData.is_active ? 7 : 5,
                             fillColor: color, color: '#fff', weight: 2, fillOpacity: trackedData.is_active ?
                                 0.95 : 0.6, zIndexOffset: 1000 }).addTo(map);
@@ -716,7 +1024,6 @@
                     }
                 }
 
-                // 處理可見範圍內的非追蹤飛機
                 for (const state of visible) {
                     const icao = state.icao24;
                     if (processedIcaos.has(icao)) continue;
@@ -751,7 +1058,6 @@
                     }
                 }
 
-                // 清理不在新集合中的標記
                 Object.keys(aircraftMarkers).forEach(icao => {
                     if (!newMarkers[icao] && !trackedAircraft[icao]) {
                         map.removeLayer(aircraftMarkers[icao]);
@@ -762,7 +1068,7 @@
                 statTracked.textContent = Object.values(trackedAircraft).filter(d => d.is_active).length;
             }
 
-            // 切換標籤顯示
+            // 切換標籤
             toggleInfoBtn.addEventListener('click', function() {
                 showLabels = !showLabels;
                 this.textContent = showLabels ? '🏷️ 隱藏標籤' : '🏷️ 顯示標籤';
@@ -1022,10 +1328,6 @@
                 a.download = `tracks-${new Date().toISOString()}.json`;
                 a.click();
             });
-            document.getElementById('sidebar-toggle').addEventListener('click', () => {
-                document.getElementById('sidebar').classList.toggle('collapsed');
-                setTimeout(() => map.invalidateSize(), 350);
-            });
 
             // 搜尋追蹤列表
             document.getElementById('search-input').addEventListener('input', (e) => {
@@ -1070,8 +1372,8 @@
                 flightApiUrl = localStorage.getItem('flightApiUrl');
             }
 
-            console.log('✈️ 航班路線追蹤器已啟動 (修復標籤隱藏)');
-            console.log('💡 點擊「🏷️ 隱藏標籤」可完全隱藏所有飛機文字標籤');
+            console.log('✈️ 航班路線追蹤器 (自適應版)');
+            console.log('📱 手機上會顯示浮動按鈕，點擊打開側邊欄');
         })();
     </script>
 </body>
