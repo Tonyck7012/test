@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>飛機路線追蹤 - 17點代理網絡</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        /* 样式与之前完全一致，此处省略以避免重复，但为了完整性保留在输出中 */
+        :root {
+            --bg: #1a1d23;
+            --panel: #21252b;
+            --border: #333842;
+            --text: #e0e0e0;
+            --accent: #4da6ff;
+            --danger: #e0556a;
+            --success: #4ec98b;
+            --card: #282c35;
+            --gold: #ffd700;
+            --sidebar-width: 420px;
+        }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); height:100vh; width:100vw; overflow:hidden; display:flex; }
+        #map-container { flex:1; position:relative; height:100%; }
+        #map { width:100%; height:100%; background:#1a1d23; }
+        #status-bar { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--border); border-radius:20px; padding:6px 14px; display:flex; align-items:center; gap:8px; z-index:1000; font-size:12px; color:#a0a4b0; pointer-events:none; max-width:92%; white-space:nowrap; backdrop-filter:blur(4px); }
+        #status-bar.error { border-color:var(--danger); color:#ff9a9a; }
+        #status-bar.success { border-color:var(--success); color:#b2ffb2; }
+        .spinner { width:16px; height:16px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; flex-shrink:0; }
+        @keyframes spin { to { transform:rotate(360deg); } }
+        #sidebar { width:var(--sidebar-width); background:var(--panel); border-left:1px solid var(--border); display:flex; flex-direction:column; z-index:10; transition:transform 0.3s ease, width 0.3s ease, min-width 0.3s ease; min-width:300px; height:100%; position:relative; }
+        #sidebar.collapsed { transform:translateX(100%); width:0; min-width:0; overflow:hidden; }
+        #sidebar-toggle { position:absolute; top:16px; right:16px; z-index:1001; width:38px; height:38px; border-radius:50%; background:var(--panel); border:1px solid var(--border); color:var(--text); cursor:pointer; font-size:18px; display:flex; align-items:center; justify-content:center; transition:0.2s; }
+        #sidebar-toggle:hover { background:#2f3540; }
+        .sidebar-header { padding:12px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-shrink:0; }
+        .sidebar-header h2 { font-size:18px; }
+        .search-wrap { padding:8px 16px; border-bottom:1px solid var(--border); flex-shrink:0; }
+        .search-input { width:100%; padding:8px 14px; border-radius:20px; border:1px solid var(--border); background:#1a1d25; color:var(--text); font-size:13px; outline:none; -webkit-appearance:none; }
+        .search-input:focus { border-color:var(--accent); }
+        .tracked-list { flex:1; overflow-y:auto; padding:6px 12px; min-height:100px; max-height:calc(100vh - 280px); }
+        .tracked-card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:10px 12px; cursor:pointer; margin-bottom:6px; transition:0.2s; touch-action:manipulation; }
+        .tracked-card:hover { border-color:#555; }
+        .tracked-card.selected { border-color:var(--accent); box-shadow:0 0 10px rgba(77,166,255,0.3); }
+        .btn { padding:5px 14px; border-radius:14px; border:1px solid var(--border); background:#1a1d25; color:var(--text); cursor:pointer; font-size:12px; transition:0.2s; white-space:nowrap; touch-action:manipulation; user-select:none; }
+        .btn:hover { background:#2f3540; }
+        .btn.accent { background:var(--accent); border-color:var(--accent); color:#fff; }
+        .btn.danger { color:var(--danger); border-color:var(--danger); }
+        .btn.success { background:var(--success); border-color:var(--success); color:#1a1d23; font-weight:600; }
+        .btn.success:hover { background:#3db874; border-color:#3db874; }
+        .btn.unit-toggle { border-color:var(--gold); color:var(--gold); font-weight:600; }
+        .btn.unit-toggle:hover { background:#ffd70022; border-color:#ffc000; color:#ffe066; }
+        .btn.unit-toggle.metric { border-color:#4ec98b; color:#4ec98b; }
+        .btn.unit-toggle.metric:hover { background:#4ec98b22; border-color:#3db874; color:#6fd9a0; }
+        .stat-badge { font-size:12px; color:#a0a4b0; margin-left:10px; }
+        .airport-tooltip { background:var(--gold) !important; color:#1a1d23 !important; border:none !important; font-weight:700; font-size:13px; padding:4px 12px; border-radius:14px; box-shadow:0 0 20px rgba(255,215,0,0.7); white-space:nowrap; }
+        .airport-tooltip::before { border-top-color:var(--gold) !important; }
+        .aircraft-tooltip { background:rgba(26,29,37,0.92) !important; color:#e0e0e0 !important; border:1px solid rgba(255,255,255,0.3) !important; font-size:11px; padding:3px 8px; border-radius:10px; white-space:nowrap; font-family:'Segoe UI',monospace; box-shadow:0 2px 6px rgba(0,0,0,0.5); pointer-events:none; }
+        .aircraft-tooltip::before { border-top-color:rgba(255,255,255,0.3) !important; }
+        .aircraft-tooltip.tracked { border-width:2px !important; font-weight:700; font-size:12px; padding:4px 10px; box-shadow:0 0 14px rgba(0,0,0,0.7); }
+        .aircraft-tooltip.tracked::before { border-top-color:inherit !important; }
+        .sidebar-footer { padding:8px 14px; border-top:1px solid var(--border); display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0; background:var(--panel); }
+        .modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); z-index:2000; align-items:center; justify-content:center; }
+        .modal.active { display:flex; }
+        .modal-content { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:24px; max-width:480px; width:90%; max-height:90vh; overflow-y:auto; }
+        .modal input { width:100%; padding:10px; border-radius:8px; border:1px solid var(--border); background:#1a1d25; color:#fff; margin:6px 0; }
+        .proxy-list { margin:10px 0; display:flex; flex-direction:column; gap:8px; }
+        .proxy-item { display:flex; align-items:center; gap:8px; background:var(--card); padding:6px 10px; border-radius:8px; border:1px solid var(--border); }
+        .proxy-item .url { flex:1; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .proxy-item .toggle { width:44px; height:26px; background:#444; border-radius:13px; position:relative; cursor:pointer; flex-shrink:0; transition:0.2s; border:none; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+        .proxy-item .toggle.active { background:var(--success); }
+        .proxy-item .toggle::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; background:#fff; border-radius:50%; transition:0.2s; pointer-events:none; }
+        .proxy-item .toggle.active::after { left:21px; }
+        .proxy-item .btn-del { background:transparent; color:var(--danger); border:none; font-size:16px; cursor:pointer; padding:0 4px; }
+        .proxy-item .btn-del:hover { color:#ff7a7a; }
+        .mobile-toggle-btn { display:none; position:fixed; bottom:20px; right:20px; z-index:2000; width:56px; height:56px; border-radius:50%; background:var(--accent); color:#fff; border:none; font-size:28px; box-shadow:0 4px 16px rgba(77,166,255,0.4); cursor:pointer; touch-action:manipulation; transition:0.2s; align-items:center; justify-content:center; }
+        .mobile-toggle-btn:hover { background:#3d8ee6; }
+        .mobile-toggle-btn:active { transform:scale(0.92); }
+        .city-zone-label { background:rgba(0,0,0,0.75); backdrop-filter:blur(4px); color:#fff; border:1px solid rgba(255,255,255,0.25); border-radius:12px; padding:4px 10px; font-size:11px; font-weight:600; text-align:center; line-height:1.4; box-shadow:0 2px 12px rgba(0,0,0,0.5); pointer-events:none; user-select:none; transition:0.2s; min-width:48px; }
+        .city-zone-label .city-name { font-size:11px; opacity:0.9; }
+        .city-zone-label .city-count { font-size:15px; font-weight:700; display:block; margin-top:1px; }
+        .city-zone-label .city-count.zero { opacity:0.35; }
+        .city-zone-label .city-count.nonzero { color:#ffd700; }
+        .city-zone-label .city-unit { font-size:9px; opacity:0.6; font-weight:400; }
+        .city-stats-wrap { padding:6px 12px 4px 12px; border-bottom:1px solid var(--border); flex-shrink:0; max-height:90px; overflow-y:auto; background:rgba(0,0,0,0.15); }
+        .city-stats-wrap::-webkit-scrollbar { width:3px; }
+        .city-stats-wrap::-webkit-scrollbar-thumb { background:var(--border); border-radius:4px; }
+        .city-stats-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(78px, 1fr)); gap:3px 6px; }
+        .city-stat-item { display:flex; align-items:center; gap:4px; font-size:11px; padding:2px 4px; border-radius:4px; background:rgba(255,255,255,0.04); white-space:nowrap; }
+        .city-stat-item .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; display:inline-block; }
+        .city-stat-item .num { font-weight:700; font-size:12px; margin-left:auto; padding-left:4px; }
+        .city-stat-item .num.zero { opacity:0.3; }
+        .city-stat-item .num.nonzero { color:#ffd700; }
+        .city-stats-toggle { cursor:pointer; user-select:none; font-size:12px; color:#888; padding:2px 0 4px 0; text-align:center; border-top:1px solid var(--border); margin-top:2px; transition:0.2s; }
+        .city-stats-toggle:hover { color:#ccc; }
+        @media (max-width:768px) {
+            :root { --sidebar-width:100vw; }
+            #sidebar { position:fixed; top:0; right:0; width:85vw; max-width:400px; height:100%; transform:translateX(100%); border-left:1px solid var(--border); box-shadow:-4px 0 20px rgba(0,0,0,0.6); transition:transform 0.3s ease; min-width:0; }
+            #sidebar.open { transform:translateX(0); }
+            #sidebar-toggle { display:none; }
+            .mobile-toggle-btn { display:flex; }
+            .sidebar-header h2 { font-size:16px; }
+            .tracked-list { max-height:calc(100vh - 220px); }
+            #status-bar { font-size:11px; padding:4px 12px; top:8px; }
+            .btn { font-size:11px; padding:4px 12px; }
+            .city-stats-grid { grid-template-columns:repeat(auto-fill, minmax(64px,1fr)); }
+            .city-stat-item { font-size:10px; }
+        }
+        @media (max-width:480px) {
+            #sidebar { width:92vw; max-width:360px; }
+            .sidebar-header h2 { font-size:15px; }
+            .stat-badge { font-size:10px; }
+            .tracked-card { padding:8px 10px; font-size:12px; }
+            .city-stats-grid { grid-template-columns:repeat(auto-fill, minmax(56px,1fr)); }
+            .city-stat-item { font-size:9px; padding:1px 3px; }
+        }
+        @media (min-width:769px) {
+            #sidebar { transform:none !important; width:var(--sidebar-width); position:relative; border-left:1px solid var(--border); }
+            #sidebar.collapsed { transform:translateX(100%); width:0; overflow:hidden; }
+            .mobile-toggle-btn { display:none !important; }
+        }
+    </style>
+</head>
+<body>
+    <div id="map-container">
+        <div id="map"></div>
+        <div id="status-bar">
+            <div class="spinner"></div><span id="status-text">初始化連線...</span>
+        </div>
+        <button id="sidebar-toggle">☰</button>
+    </div>
+
+    <div id="sidebar">
+        <div class="sidebar-header">
+            <h2>🛩️ 追蹤器 (17點代理)</h2>
+            <div>
+                <span class="stat-badge"><span style="background:#4ec98b;width:7px;height:7px;border-radius:50%;display:inline-block;"></span> <span id="stat-visible">0</span></span>
+                <span class="stat-badge"><span style="background:#4da6ff;width:7px;height:7px;border-radius:50%;display:inline-block;"></span> <span id="stat-tracked">0</span></span>
+            </div>
+        </div>
+
+        <div class="city-stats-wrap" id="city-stats-wrap">
+            <div class="city-stats-grid" id="city-stats-grid"></div>
+            <div class="city-stats-toggle" id="city-stats-toggle">▼ 城市覆蓋</div>
+        </div>
+
+        <div class="search-wrap"><input type="text" class="search-input" id="search-input" placeholder="🔍 搜尋航班號或 ICAO24" autocomplete="off" /></div>
+        <div class="tracked-list" id="tracked-list"><div style="text-align:center;padding:40px;color:#666;">📡 尚未追蹤飛機</div></div>
+
+        <div class="sidebar-footer">
+            <button class="btn danger" id="btn-clear-all">🗑 清除</button>
+            <button class="btn" id="btn-export">📥 匯出</button>
+            <button class="btn" id="btn-refresh">🔄 刷新</button>
+            <button class="btn accent" id="btn-proxy-settings">⚙️ 代理</button>
+            <button class="btn unit-toggle" id="btn-unit-toggle">📏 英尺/節</button>
+            <button class="btn" id="toggle-info-btn" style="border-color:#888;color:#aaa;">🏷️ 隱藏標籤</button>
+            <button class="btn" id="toggle-zones-btn" style="border-color:#ffd70055;color:#ffd700;">🌐 區域</button>
+        </div>
+    </div>
+
+    <button class="mobile-toggle-btn" id="mobile-toggle-btn">☰</button>
+
+    <div class="modal" id="proxy-modal">
+        <div class="modal-content">
+            <h3>📡 代理管理 (自動同步城市區域)</h3>
+            <p style="font-size:13px;color:#aaa;">添加 <code>/point/</code> 格式代理會自動在地圖上新增對應城市區域；刪除代理時亦會自動移除。</p>
+            <div style="display:flex; gap:6px; margin:8px 0;">
+                <input type="text" id="new-proxy-input" placeholder="https://api.airplanes.live/v2/point/22.3/114.1/250" style="flex:1;" />
+                <button class="btn success" id="add-proxy-btn">➕ 添加</button>
+            </div>
+            <div class="proxy-list" id="proxy-list"></div>
+            <div style="display:flex; gap:8px; margin-top:12px;flex-wrap:wrap;">
+                <button class="btn" id="btn-save-proxy">💾 儲存並重連</button>
+                <button class="btn" id="btn-clear-proxy">🗑 清除全部</button>
+                <button class="btn" id="btn-close-proxy" style="border-color:#666;color:#aaa;">關閉</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
+    </script>
+    <script>
+        (function() {
+            // ---------- 核心狀態 ----------
+            const statusText = document.getElementById('status-text');
+            const statVisible = document.getElementById('stat-visible');
+            const statTracked = document.getElementById('stat-tracked');
+            const trackedListEl = document.getElementById('tracked-list');
+            const btnUnitToggle = document.getElementById('btn-unit-toggle');
+            const toggleInfoBtn = document.getElementById('toggle-info-btn');
+            const toggleZonesBtn = document.getElementById('toggle-zones-btn');
+            const sidebar = document.getElementById('sidebar');
+            const sidebarToggle = document.getElementById('sidebar-toggle');
+            const mobileToggleBtn = document.getElementById('mobile-toggle-btn');
+            const cityStatsGrid = document.getElementById('city-stats-grid');
+            const cityStatsToggle = document.getElementById('city-stats-toggle');
+
+            // 代理管理元素
+            const proxyModal = document.getElementById('proxy-modal');
+            const proxyListEl = document.getElementById('proxy-list');
+            const newProxyInput = document.getElementById('new-proxy-input');
+            const addProxyBtn = document.getElementById('add-proxy-btn');
+            const btnSaveProxy = document.getElementById('btn-save-proxy');
+            const btnClearProxy = document.getElementById('btn-clear-proxy');
+            const btnCloseProxy = document.getElementById('btn-close-proxy');
+
+            // ----- 工具：解析代理URL -----
+            function parseProxyUrl(url) {
+                try {
+                    const u = new URL(url);
+                    const path = u.pathname;
+                    const parts = path.split('/').filter(p => p);
+                    // 期望格式：/v2/point/{lat}/{lng}/{radius} 或 /point/{lat}/{lng}/{radius}
+                    if (parts.length >= 4 && (parts[0] === 'v2' && parts[1] === 'point') || parts[0] === 'point') {
+                        const idx = parts[0] === 'v2' ? 2 : 1;
+                        const lat = parseFloat(parts[idx]);
+                        const lng = parseFloat(parts[idx + 1]);
+                        const radius = parseInt(parts[idx + 2]);
+                        if (!isNaN(lat) && !isNaN(lng) && !isNaN(radius) && radius > 0) {
+                            return { lat, lng, radius };
+                        }
+                    }
+                } catch (e) {}
+                return null;
+            }
+
+            // ----- 城市區域管理 (動態增刪) -----
+            // CITY_ZONES 現在是動態陣列，初始包含預設17個區域
+            // 每個區域對象：{ name, lat, lng, radius, color, proxyUrl? }
+            // 預設區域與預設代理綁定 proxyUrl
+            const DEFAULT_PROXY = 'https://fancy-grass-efff.tonyck7012.workers.dev/';
+            // 預設代理列表 (17個點)
+            const PRESET_PROXIES = [
+                { url: DEFAULT_PROXY, enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/22.3/114.1/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/22.3/107.5/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/23.5/121.5/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/31.2/121.5/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/39.9/116.4/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/41.8/123.4/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/37.5/127.0/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/35.6/139.6/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/34.6/135.5/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/18.0/105.8/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/13.7/100.5/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/3.1/101.6/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/-6.2/106.8/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/28.6/77.2/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/19.0/72.8/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/25.2/55.3/250', enabled: true },
+                { url: 'https://api.airplanes.live/v2/point/25.2/51.5/250', enabled: true }
+            ];
+
+            // 構建初始 CITY_ZONES (帶 proxyUrl)
+            const presetZoneNames = [
+                '香港', '河內', '台北', '上海', '北京', '瀋陽', '首爾', '東京', '大阪',
+                '永珍', '曼谷', '吉隆坡', '雅加達', '德里', '孟買', '杜拜', '多哈'
+            ];
+            const presetColors = [
+                '#ffd700', '#ff6b6b', '#ff5d8f', '#4da6ff', '#ffd93d', '#ff8c42',
+                '#ff6b6b', '#ff6b6b', '#a66cff', '#6bcb77', '#ff8c42', '#6bcb77',
+                '#ff5d8f', '#a66cff', '#ff8c42', '#ffd700', '#4da6ff'
+            ];
+            // 從 PRESET_PROXIES 中提取非 DEFAULT 的代理
+            const presetPointProxies = PRESET_PROXIES.filter(p => p.url !== DEFAULT_PROXY);
+            let CITY_ZONES = presetPointProxies.map((p, idx) => {
+                const parsed = parseProxyUrl(p.url);
+                if (!parsed) return null;
+                return {
+                    name: presetZoneNames[idx] || `座標 (${parsed.lat}, ${parsed.lng})`,
+                    lat: parsed.lat,
+                    lng: parsed.lng,
+                    radius: 463, // 250海里
+                    color: presetColors[idx % presetColors.length],
+                    proxyUrl: p.url
+                };
+            }).filter(z => z !== null);
+
+            // 用於隨機顏色
+            function randomColor() {
+                const colors = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4da6ff', '#ff8c42', '#a66cff', '#ff5d8f', '#00d2ff'];
+                return colors[Math.floor(Math.random() * colors.length)];
+            }
+
+            // 添加區域 (關聯代理URL)
+            function addZoneForProxy(url, lat, lng, radius = 463) {
+                // 檢查是否已存在相同坐标的區域 (忽略名稱)
+                const exists = CITY_ZONES.some(z => Math.abs(z.lat - lat) < 0.001 && Math.abs(z.lng - lng) < 0.001);
+                if (exists) return false;
+                const name = `座標 (${lat.toFixed(1)}, ${lng.toFixed(1)})`;
+                const color = randomColor();
+                CITY_ZONES.push({
+                    name: name,
+                    lat: lat,
+                    lng: lng,
+                    radius: radius,
+                    color: color,
+                    proxyUrl: url
+                });
+                return true;
+            }
+
+            // 移除區域 (根據代理URL)
+            function removeZoneForProxy(url) {
+                const idx = CITY_ZONES.findIndex(z => z.proxyUrl === url);
+                if (idx !== -1) {
+                    CITY_ZONES.splice(idx, 1);
+                    return true;
+                }
+                return false;
+            }
+
+            // 同步：根據當前代理列表更新 CITY_ZONES (確保每個 point 代理都有對應區域)
+            function syncZonesWithProxies(proxyList) {
+                // 收集所有 point 代理的 URL
+                const pointUrls = proxyList.filter(p => p.enabled && parseProxyUrl(p.url) !== null).map(p => p.url);
+                // 1. 移除不再存在的代理對應的區域 (但保留預設區域？統一移除)
+                const toRemove = CITY_ZONES.filter(z => z.proxyUrl && !pointUrls.includes(z.proxyUrl));
+                for (const z of toRemove) {
+                    removeZoneForProxy(z.proxyUrl);
+                }
+                // 2. 為每個 point 代理添加區域 (如果不存在)
+                for (const url of pointUrls) {
+                    const parsed = parseProxyUrl(url);
+                    if (parsed) {
+                        addZoneForProxy(url, parsed.lat, parsed.lng, parsed.radius);
+                    }
+                }
+            }
+
+            let proxyList = [];
+
+            function loadProxyList() {
+                try {
+                    const raw = localStorage.getItem('proxyList');
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed) && parsed.length) {
+                            proxyList = parsed;
+                            // 同步區域
+                            syncZonesWithProxies(proxyList);
+                            return;
+                        }
+                    }
+                } catch (e) { /* ignore */ }
+                proxyList = JSON.parse(JSON.stringify(PRESET_PROXIES));
+                syncZonesWithProxies(proxyList);
+                saveProxyList();
+            }
+
+            function saveProxyList() {
+                localStorage.setItem('proxyList', JSON.stringify(proxyList));
+            }
+            loadProxyList();
+
+            // ---------- 地圖及相關初始化 ----------
+            let allAircraftStates = [];
+            let trackedAircraft = {};
+            let aircraftMarkers = {};
+            let trackedPolylines = {};
+            let selectedTrackedIcao = null;
+
+            let useImperialUnits = localStorage.getItem('useImperialUnits') !== 'false';
+            let showLabels = true;
+
+            const REFRESH_MS = 15000;
+            const MAX_POS = 2000;
+            const STORAGE_KEY = 'opensky_final_v2';
+            const ROUTE_COLORS = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4da6ff', '#ff8c42', '#a66cff', '#ff5d8f', '#00d2ff'];
+            let colorIdx = 0;
+
+            // 側邊欄切換函數 (保持不變)
+            function toggleSidebar(open) {
+                if (window.innerWidth <= 768) {
+                    if (open !== undefined) sidebar.classList.toggle('open', open);
+                    else sidebar.classList.toggle('open');
+                } else {
+                    if (open !== undefined) sidebar.classList.toggle('collapsed', !open);
+                    else sidebar.classList.toggle('collapsed');
+                }
+            }
+
+            function handleResize() {
+                const isMobile = window.innerWidth <= 768;
+                if (isMobile) sidebar.classList.remove('collapsed');
+                else sidebar.classList.remove('open');
+                setTimeout(() => map.invalidateSize(), 200);
+            }
+            sidebarToggle.addEventListener('click', toggleSidebar);
+            mobileToggleBtn.addEventListener('click', toggleSidebar);
+            window.addEventListener('resize', handleResize);
+            setTimeout(handleResize, 100);
+
+            // 地圖
+            const HKG_COORDS = [22.3193, 114.1694];
+            const map = L.map('map', { center: HKG_COORDS, zoom: 10, preferCanvas: true });
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; OSM &amp; CARTO',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(map);
+
+            const airportMarker = L.circleMarker(HKG_COORDS, { radius: 9, fillColor: '#ffd700', color: '#ffffff',
+                weight: 2.5, fillOpacity: 1, zIndexOffset: 2000 }).addTo(map);
+            airportMarker.bindTooltip('🛫 香港國際機場 (HKG)', { permanent: true, direction: 'top',
+                className: 'airport-tooltip', offset: [0, -15] });
+            const pulseCircle = L.circleMarker(HKG_COORDS, { radius: 14, fillColor: '#ffd700', fillOpacity: 0.25,
+                color: '#ffd700', weight: 1.5, opacity: 0.6, zIndexOffset: 1999 }).addTo(map);
+            let growing = true;
+            setInterval(() => {
+                const r = pulseCircle.getRadius();
+                if (growing) { pulseCircle.setRadius(r + 0.5); if (r > 20) growing = false; } else { pulseCircle
+                        .setRadius(r - 0.5); if (r < 12) growing = true; }
+            }, 150);
+
+            // 城市區域繪製 (基於 CITY_ZONES)
+            let cityZoneLayers = [];
+            let cityZoneMarkers = [];
+            let showZones = true;
+            let cityCounts = {};
+
+            function initCityZones() {
+                // 清除舊圖層
+                cityZoneLayers.forEach(l => map.removeLayer(l));
+                cityZoneMarkers.forEach(m => map.removeLayer(m));
+                cityZoneLayers = [];
+                cityZoneMarkers = [];
+
+                CITY_ZONES.forEach((zone, idx) => {
+                    const color = zone.color || '#4da6ff';
+                    const circle = L.circle([zone.lat, zone.lng], {
+                        radius: zone.radius * 1000,
+                        color: color,
+                        weight: 1.5,
+                        opacity: 0.5,
+                        fillColor: color,
+                        fillOpacity: 0.08,
+                        className: 'city-zone-circle',
+                        interactive: false,
+                        zIndexOffset: 50
+                    }).addTo(map);
+                    cityZoneLayers.push(circle);
+
+                    const innerCircle = L.circle([zone.lat, zone.lng], {
+                        radius: zone.radius * 1000 * 0.92,
+                        color: color,
+                        weight: 0.8,
+                        opacity: 0.15,
+                        fill: false,
+                        interactive: false,
+                        zIndexOffset: 49,
+                        className: 'city-zone-inner'
+                    }).addTo(map);
+                    cityZoneLayers.push(innerCircle);
+
+                    const labelHtml = `
+                        <div class="city-zone-label" style="border-color:${color};">
+                            <div class="city-name">${zone.name}</div>
+                            <div class="city-count zero" id="city-count-${idx}">0</div>
+                            <div class="city-unit">✈️</div>
+                        </div>
+                    `;
+                    const icon = L.divIcon({
+                        html: labelHtml,
+                        className: '',
+                        iconSize: [60, 44],
+                        iconAnchor: [30, 30],
+                    });
+                    const marker = L.marker([zone.lat, zone.lng], {
+                        icon: icon,
+                        interactive: false,
+                        zIndexOffset: 100,
+                        keyboard: false
+                    }).addTo(map);
+                    cityZoneMarkers.push(marker);
+
+                    // 存儲元素引用以便更新計數
+                    zone._countEl = document.getElementById(`city-count-${idx}`);
+                });
+
+                // 重新關聯 _countEl (因為重新創建了DOM)
+                CITY_ZONES.forEach((zone, idx) => {
+                    zone._countEl = document.getElementById(`city-count-${idx}`);
+                });
+
+                updateCityStats();
+                applyZoneVisibility();
+            }
+
+            function updateCityCounts() {
+                CITY_ZONES.forEach(z => z._count = 0);
+                for (const state of allAircraftStates) {
+                    if (state.latitude == null || state.longitude == null) continue;
+                    for (const zone of CITY_ZONES) {
+                        const dist = haversine(zone.lat, zone.lng, state.latitude, state.longitude);
+                        if (dist <= zone.radius * 1000) {
+                            zone._count = (zone._count || 0) + 1;
+                        }
+                    }
+                }
+                CITY_ZONES.forEach((zone, idx) => {
+                    const count = zone._count || 0;
+                    const el = zone._countEl;
+                    if (el) {
+                        el.textContent = count;
+                        el.className = 'city-count ' + (count > 0 ? 'nonzero' : 'zero');
+                    }
+                });
+                updateCityStats();
+            }
+
+            function updateCityStats() {
+                let html = '';
+                CITY_ZONES.forEach((zone, idx) => {
+                    const count = zone._count || 0;
+                    const color = zone.color || '#888';
+                    html += `
+                        <div class="city-stat-item">
+                            <span class="dot" style="background:${color};"></span>
+                            <span>${zone.name}</span>
+                            <span class="num ${count > 0 ? 'nonzero' : 'zero'}">${count}</span>
+                        </div>
+                    `;
+                });
+                cityStatsGrid.innerHTML = html;
+            }
+
+            function applyZoneVisibility() {
+                const visible = showZones;
+                cityZoneLayers.forEach(l => {
+                    if (visible) map.addLayer(l);
+                    else map.removeLayer(l);
+                });
+                cityZoneMarkers.forEach(m => {
+                    if (visible) map.addLayer(m);
+                    else map.removeLayer(m);
+                });
+                toggleZonesBtn.textContent = visible ? '🌐 區域' : '🌐 隱藏區域';
+                toggleZonesBtn.style.borderColor = visible ? '#ffd70055' : '#555';
+                toggleZonesBtn.style.color = visible ? '#ffd700' : '#666';
+            }
+
+            toggleZonesBtn.addEventListener('click', function() {
+                showZones = !showZones;
+                applyZoneVisibility();
+                if (showZones) updateCityCounts();
+            });
+
+            // ---------- 工具函數 ----------
+            function updateStatus(msg, isError = false, isSuccess = false) {
+                statusText.textContent = msg;
+                document.getElementById('status-bar').classList.toggle('error', isError);
+                document.getElementById('status-bar').classList.toggle('success', isSuccess);
+            }
+
+            function haversine(lat1, lng1, lat2, lng2) {
+                const R = 6371000;
+                const dLat = (lat2 - lat1) * Math.PI / 180;
+                const dLng = (lng2 - lng1) * Math.PI / 180;
+                const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math
+                    .sin(dLng / 2) ** 2;
+                return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            }
+
+            function formatAlt(m) {
+                if (m == null || isNaN(m)) return '--';
+                if (useImperialUnits) { const ft = Math.round(m * 3.28084); if (ft >= 1000) return 'FL' + Math.round(ft /
+                        100); return ft + 'ft'; }
+                return Math.round(m) + 'm';
+            }
+
+            function formatSpd(mps) {
+                if (mps == null || isNaN(mps)) return '--';
+                if (useImperialUnits) { return Math.round(mps * 1.94384) + 'kt'; }
+                return Math.round(mps * 3.6) + 'km/h';
+            }
+
+            function formatAltShort(m) { return formatAlt(m); }
+
+            function formatSpdShort(mps) {
+                if (mps == null || isNaN(mps)) return '';
+                if (useImperialUnits) return Math.round(mps * 1.94384) + 'kt';
+                return Math.round(mps * 3.6) + 'km/h';
+            }
+
+            function updateUnitButtonAppearance() {
+                if (useImperialUnits) {
+                    btnUnitToggle.textContent = '📏 英尺/節';
+                    btnUnitToggle.classList.remove('metric');
+                } else {
+                    btnUnitToggle.textContent = '📏 公尺/km/h';
+                    btnUnitToggle.classList.add('metric');
+                }
+            }
+            updateUnitButtonAppearance();
+
+            // ---------- 多代理數據獲取 ----------
+            async function fetchFromProxy(url) {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 12000);
+                try {
+                    const resp = await fetch(url, { signal: controller.signal });
+                    clearTimeout(timeoutId);
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const data = await resp.json();
+                    let states = [];
+                    if (data.ac && Array.isArray(data.ac)) {
+                        states = data.ac.map(ac => ({
+                            icao24: ac.hex || '',
+                            callsign: (ac.flight || '').trim(),
+                            origin_country: '',
+                            longitude: ac.lon,
+                            latitude: ac.lat,
+                            baro_altitude: ac.alt_baro != null ? (ac.alt_baro / 3.28084) : null,
+                            on_ground: false,
+                            velocity: ac.gs != null ? (ac.gs * 0.514444) : null,
+                            true_track: ac.track,
+                        }));
+                    } else if (data.states && Array.isArray(data.states)) {
+                        states = data.states.filter(s => s[5] !== null && s[6] !== null).map(s => ({
+                            icao24: s[0] || '',
+                            callsign: (s[1] || '').trim(),
+                            origin_country: s[2] || '',
+                            longitude: s[5],
+                            latitude: s[6],
+                            baro_altitude: s[7],
+                            on_ground: s[8] || false,
+                            velocity: s[9],
+                            true_track: s[10],
+                        }));
+                    } else {
+                        if (data.aircraft && Array.isArray(data.aircraft)) {
+                            states = data.aircraft.map(a => ({
+                                icao24: a.hex || a.icao || '',
+                                callsign: (a.flight || a.callsign || '').trim(),
+                                origin_country: '',
+                                longitude: a.lon || a.lng,
+                                latitude: a.lat,
+                                baro_altitude: a.alt_baro || a.altitude,
+                                on_ground: a.on_ground || false,
+                                velocity: a.gs || a.speed,
+                                true_track: a.track || a.heading,
+                            }));
+                        } else {
+                            throw new Error('不支援的資料格式');
+                        }
+                    }
+                    states = states.filter(s => s.latitude != null && s.longitude != null);
+                    return { success: true, data: states, url };
+                } catch (err) {
+                    clearTimeout(timeoutId);
+                    return { success: false, error: err.message, url };
+                }
+            }
+
+            async function fetchAllProxies() {
+                const enabled = proxyList.filter(p => p.enabled);
+                if (!enabled.length) {
+                    updateStatus('❌ 沒有啟用的代理', true);
+                    return [];
+                }
+                updateStatus(`🔄 正在從 ${enabled.length} 個代理獲取資料...`);
+                const promises = enabled.map(p => fetchFromProxy(p.url));
+                const results = await Promise.allSettled(promises);
+                const allStates = [];
+                let successCount = 0;
+                let errorMessages = [];
+                for (const result of results) {
+                    if (result.status === 'fulfilled' && result.value.success) {
+                        successCount++;
+                        allStates.push(...result.value.data);
+                    } else {
+                        const errMsg = result.status === 'fulfilled' ? result.value.error : '請求失敗';
+                        errorMessages.push(errMsg);
+                    }
+                }
+                const unique = new Map();
+                for (const s of allStates) {
+                    if (s.icao24 && !unique.has(s.icao24)) {
+                        unique.set(s.icao24, s);
+                    }
+                }
+                const merged = Array.from(unique.values());
+                const statusMsg = successCount > 0 ?
+                    `✅ 成功: ${successCount}/${enabled.length} 個代理 · ${merged.length} 架飛機` :
+                    `❌ 所有代理失敗 (${errorMessages.join('; ')})`;
+                updateStatus(statusMsg, successCount === 0, successCount > 0);
+                return merged;
+            }
+
+            async function fetchAircraftStates() {
+                const states = await fetchAllProxies();
+                allAircraftStates = states;
+                recordTrackedPositions();
+                updateAircraftMarkers();
+                renderTrackedList();
+                if (showZones) updateCityCounts();
+            }
+
+            // ---------- 追蹤邏輯 (保持不變) ----------
+            function startTracking(icao24) {
+                if (trackedAircraft[icao24]) return;
+                const state = allAircraftStates.find(s => s.icao24 === icao24);
+                const color = ROUTE_COLORS[colorIdx++ % ROUTE_COLORS.length];
+                trackedAircraft[icao24] = {
+                    icao24,
+                    callsign: state?.callsign || 'N/A',
+                    origin_country: state?.origin_country || '--',
+                    first_tracked: Math.floor(Date.now() / 1000),
+                    last_updated: Math.floor(Date.now() / 1000),
+                    positions: [],
+                    routeColor: color,
+                    is_active: true,
+                    computed_velocity: null,
+                };
+                if (state && state.latitude != null) {
+                    trackedAircraft[icao24].positions.push({ time: Math.floor(Date.now() / 1000), lat: state.latitude,
+                        lng: state.longitude, alt: state.baro_altitude, vel: state.velocity, track: state
+                            .true_track, on_ground: state.on_ground });
+                }
+                createRoutePolyline(icao24);
+                selectedTrackedIcao = icao24;
+                saveData();
+                renderTrackedList();
+                updateAircraftMarkers();
+            }
+
+            function stopTracking(icao24) {
+                if (!trackedAircraft[icao24]) return;
+                if (trackedPolylines[icao24]) { map.removeLayer(trackedPolylines[icao24]);
+                    delete trackedPolylines[icao24]; }
+                if (aircraftMarkers[icao24]) { map.removeLayer(aircraftMarkers[icao24]);
+                    delete aircraftMarkers[icao24]; }
+                delete trackedAircraft[icao24];
+                if (selectedTrackedIcao === icao24) selectedTrackedIcao = null;
+                saveData();
+                renderTrackedList();
+                updateAircraftMarkers();
+            }
+
+            function createRoutePolyline(icao24) {
+                if (trackedPolylines[icao24]) map.removeLayer(trackedPolylines[icao24]);
+                const data = trackedAircraft[icao24];
+                if (!data || data.positions.length === 0) return;
+                const latlngs = data.positions.map(p => [p.lat, p.lng]);
+                const poly = L.polyline(latlngs, { color: data.routeColor, weight: 3, opacity: 0.8 }).addTo(map);
+                trackedPolylines[icao24] = poly;
+            }
+
+            function recordTrackedPositions() {
+                const now = Math.floor(Date.now() / 1000);
+                for (const [icao, data] of Object.entries(trackedAircraft)) {
+                    const state = allAircraftStates.find(s => s.icao24 === icao);
+                    if (!state || state.latitude == null) {
+                        if (data.is_active && data.last_updated && (now - data.last_updated) > 600) data.is_active =
+                            false;
+                        continue;
+                    }
+                    data.is_active = true;
+                    data.last_updated = now;
+                    if (state.callsign) data.callsign = state.callsign;
+                    const last = data.positions[data.positions.length - 1];
+                    let effectiveVel = state.velocity;
+                    if (effectiveVel == null && last && data.positions.length >= 1) {
+                        const computedVel = computeSpeedFromPositions([...data.positions, { time: now, lat: state
+                                .latitude, lng: state.longitude, alt: state.baro_altitude, vel: null,
+                                track: state.true_track, on_ground: state.on_ground }]);
+                        if (computedVel !== null) { effectiveVel = computedVel;
+                            data.computed_velocity = computedVel; }
+                    } else if (effectiveVel != null) { data.computed_velocity = null; }
+                    if (!last || haversine(last.lat, last.lng, state.latitude, state.longitude) >= 80 ||
+                        state.on_ground !== last.on_ground ||
+                        (effectiveVel != null && last.vel == null)) {
+                        data.positions.push({ time: now, lat: state.latitude, lng: state.longitude, alt: state
+                                .baro_altitude, vel: effectiveVel, track: state.true_track, on_ground: state
+                                .on_ground });
+                        if (data.positions.length > MAX_POS) data.positions.shift();
+                        createRoutePolyline(icao);
+                    } else if (last && effectiveVel != null && last.vel == null) { last.vel = effectiveVel; }
+                }
+                saveData();
+            }
+
+            function computeSpeedFromPositions(positions) {
+                if (positions.length < 2) return null;
+                const p1 = positions[positions.length - 2],
+                    p2 = positions[positions.length - 1];
+                const timeDiff = p2.time - p1.time;
+                if (timeDiff <= 0 || timeDiff > 600) return null;
+                const dist = haversine(p1.lat, p1.lng, p2.lat, p2.lng);
+                if (dist < 5 && timeDiff < 60) return null;
+                return dist / timeDiff;
+            }
+
+            // ---------- 飛機標記 (保持不變) ----------
+            function buildPopupContent(icao, callsign, alt, vel, color) {
+                const trackLabel = trackedAircraft[icao] ? '停止追蹤' : '追蹤此飛機';
+                return `<b>${callsign||'N/A'}</b><br><small>${icao}</small><br>` +
+                    `高度: ${formatAlt(alt)} | 速度: ${formatSpd(vel)}<br>` +
+                    `<button onclick="window._toggleTrack('${icao}')" style="margin-top:4px;padding:4px 8px;background:${color||'#4da6ff'};border:none;border-radius:4px;color:#fff;cursor:pointer;">${trackLabel}</button>`;
+            }
+
+            function buildAircraftTooltipContent(state, isTracked, trackedData) {
+                if (!showLabels) return '';
+                let parts = [];
+                const callsign = state.callsign || state.icao24;
+                if (callsign) parts.push(callsign);
+                const alt = formatAltShort(state.baro_altitude);
+                let spd = '';
+                if (isTracked && trackedData) {
+                    const vel = state.velocity != null ? state.velocity : trackedData.computed_velocity;
+                    spd = formatSpdShort(vel);
+                } else {
+                    spd = formatSpdShort(state.velocity);
+                }
+                if (alt) parts.push(alt);
+                if (spd) parts.push(spd);
+                if (parts.length === 0) parts.push(state.icao24);
+                return parts.join(' · ');
+            }
+
+            function updateAircraftMarkers() {
+                const bounds = map.getBounds();
+                const visible = allAircraftStates.filter(s => s.latitude && bounds.contains([s.latitude, s.longitude]))
+                    .slice(0, 500);
+                const newMarkers = {};
+                const processedIcaos = new Set();
+
+                for (const [icao, trackedData] of Object.entries(trackedAircraft)) {
+                    processedIcaos.add(icao);
+                    let state = allAircraftStates.find(s => s.icao24 === icao);
+                    let lat, lng, alt, vel, callsign;
+                    if (state && state.latitude != null) {
+                        lat = state.latitude;
+                        lng = state.longitude;
+                        alt = state.baro_altitude;
+                        vel = state.velocity;
+                        callsign = state.callsign;
+                    } else if (trackedData.positions.length > 0) {
+                        const lastPos = trackedData.positions[trackedData.positions.length - 1];
+                        lat = lastPos.lat;
+                        lng = lastPos.lng;
+                        alt = lastPos.alt;
+                        vel = lastPos.vel;
+                        callsign = trackedData.callsign;
+                    } else continue;
+                    const color = trackedData.routeColor;
+                    const tooltipContent = buildAircraftTooltipContent({ callsign, baro_altitude: alt, velocity: vel,
+                        icao24: icao }, true, trackedData);
+                    const popupContent = buildPopupContent(icao, callsign, alt, vel, color);
+
+                    if (aircraftMarkers[icao]) {
+                        const marker = aircraftMarkers[icao];
+                        marker.setLatLng([lat, lng]);
+                        marker.setStyle({ fillColor: color, color: '#fff', weight: 2, radius: trackedData.is_active ?
+                                7 : 5, fillOpacity: trackedData.is_active ? 0.95 : 0.6 });
+                        marker.unbindTooltip();
+                        if (showLabels && tooltipContent) {
+                            marker.bindTooltip(tooltipContent, { permanent: true, direction: 'top',
+                                className: 'aircraft-tooltip tracked', offset: [0, -10] });
+                        }
+                        marker.unbindPopup();
+                        marker.bindPopup(popupContent);
+                        newMarkers[icao] = marker;
+                    } else {
+                        const marker = L.circleMarker([lat, lng], { radius: trackedData.is_active ? 7 : 5,
+                            fillColor: color, color: '#fff', weight: 2, fillOpacity: trackedData.is_active ?
+                                0.95 : 0.6, zIndexOffset: 1000 }).addTo(map);
+                        if (showLabels && tooltipContent) {
+                            marker.bindTooltip(tooltipContent, { permanent: true, direction: 'top',
+                                className: 'aircraft-tooltip tracked', offset: [0, -10] });
+                        }
+                        marker.bindPopup(popupContent);
+                        newMarkers[icao] = marker;
+                    }
+                }
+
+                for (const state of visible) {
+                    const icao = state.icao24;
+                    if (processedIcaos.has(icao)) continue;
+                    processedIcaos.add(icao);
+                    const tooltipContent = buildAircraftTooltipContent(state, false, null);
+                    const popupContent = buildPopupContent(icao, state.callsign, state.baro_altitude, state.velocity,
+                        '#4da6ff');
+
+                    if (aircraftMarkers[icao]) {
+                        const marker = aircraftMarkers[icao];
+                        marker.setLatLng([state.latitude, state.longitude]);
+                        marker.setStyle({ fillColor: '#4da6ff', color: '#fff', weight: 1, radius: 4,
+                            fillOpacity: 0.85, zIndexOffset: 100 });
+                        marker.unbindTooltip();
+                        if (showLabels && tooltipContent) {
+                            marker.bindTooltip(tooltipContent, { permanent: true, direction: 'top',
+                                className: 'aircraft-tooltip', offset: [0, -8] });
+                        }
+                        marker.unbindPopup();
+                        marker.bindPopup(popupContent);
+                        newMarkers[icao] = marker;
+                    } else {
+                        const marker = L.circleMarker([state.latitude, state.longitude], { radius: 4,
+                            fillColor: '#4da6ff', color: '#fff', weight: 1, fillOpacity: 0.85,
+                            zIndexOffset: 100 }).addTo(map);
+                        if (showLabels && tooltipContent) {
+                            marker.bindTooltip(tooltipContent, { permanent: true, direction: 'top',
+                                className: 'aircraft-tooltip', offset: [0, -8] });
+                        }
+                        marker.bindPopup(popupContent);
+                        newMarkers[icao] = marker;
+                    }
+                }
+
+                Object.keys(aircraftMarkers).forEach(icao => {
+                    if (!newMarkers[icao] && !trackedAircraft[icao]) {
+                        map.removeLayer(aircraftMarkers[icao]);
+                    }
+                });
+                aircraftMarkers = newMarkers;
+                statVisible.textContent = Object.keys(aircraftMarkers).length;
+                statTracked.textContent = Object.values(trackedAircraft).filter(d => d.is_active).length;
+            }
+
+            toggleInfoBtn.addEventListener('click', function() {
+                showLabels = !showLabels;
+                this.textContent = showLabels ? '🏷️ 隱藏標籤' : '🏷️ 顯示標籤';
+                updateAircraftMarkers();
+            });
+
+            function renderTrackedList() {
+                const entries = Object.entries(trackedAircraft);
+                if (!entries.length) {
+                    trackedListEl.innerHTML =
+                        '<div style="text-align:center;padding:40px;color:#666;">📡 尚未追蹤飛機</div>';
+                    return;
+                }
+                trackedListEl.innerHTML = entries.map(([icao, d]) => {
+                    const lastPos = d.positions[d.positions.length - 1];
+                    const alt = formatAlt(lastPos?.alt);
+                    const vel = formatSpd(lastPos?.vel != null ? lastPos.vel : d.computed_velocity);
+                    const velLabel = (lastPos?.vel == null && d.computed_velocity != null) ? `⚡${vel}` : vel;
+                    const isSelected = selectedTrackedIcao === icao;
+                    return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${d.routeColor}" onclick="window._selectTracked('${icao}')">
+                        <b>${d.is_active?'🟢':'⚫'} ${d.callsign}</b> <small>${icao}</small><br>
+                        <small>點位: ${d.positions.length} | 高度: ${alt} | 速度: ${velLabel}</small>
+                        ${d.computed_velocity != null && lastPos?.vel == null ? '<br><small style="color:#ffd93d;">⚠️ 速度為計算值</small>' : ''}
+                    </div>`;
+                }).join('');
+            }
+
+            window._toggleTrack = (icao) => {
+                if (trackedAircraft[icao]) stopTracking(icao);
+                else startTracking(icao);
+                map.closePopup();
+            };
+            window._selectTracked = (icao) => {
+                selectedTrackedIcao = icao;
+                renderTrackedList();
+                const d = trackedAircraft[icao];
+                if (d?.positions.length) map.flyTo([d.positions[d.positions.length - 1].lat, d.positions[d.positions
+                    .length - 1].lng], 10);
+            };
+
+            function saveData() {
+                try {
+                    const obj = {};
+                    for (const [k, v] of Object.entries(trackedAircraft)) { obj[k] = { ...v, positions: v.positions
+                            .slice(-MAX_POS) }; }
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+                } catch (e) {}
+            }
+
+            function loadData() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (!raw) return {};
+                    const parsed = JSON.parse(raw);
+                    for (const d of Object.values(parsed)) {
+                        d.is_active = false;
+                        if (!d.routeColor) d.routeColor = ROUTE_COLORS[colorIdx++ % ROUTE_COLORS.length];
+                        if (d.computed_velocity === undefined) d.computed_velocity = null;
+                    }
+                    return parsed;
+                } catch (e) { return {}; }
+            }
+
+            // ---------- 代理管理 UI (修改以支援自動城市區域) ----------
+            function renderProxyList() {
+                if (!proxyList.length) {
+                    proxyListEl.innerHTML = '<div style="color:#666;text-align:center;padding:8px;">尚無代理，請添加</div>';
+                    return;
+                }
+                proxyListEl.innerHTML = proxyList.map((p, idx) => `
+                    <div class="proxy-item">
+                        <span class="url">${p.url}</span>
+                        <button class="toggle ${p.enabled ? 'active' : ''}" data-action="toggle" data-index="${idx}" title="啟用/停用"></button>
+                        <button class="btn-del" data-action="delete" data-index="${idx}" title="刪除">✕</button>
+                    </div>
+                `).join('');
+            }
+
+            // 代理列表點擊事件 (toggle/delete)
+            proxyListEl.addEventListener('click', function(e) {
+                const btn = e.target.closest('button');
+                if (!btn) return;
+                const action = btn.dataset.action;
+                const idx = parseInt(btn.dataset.index);
+                if (isNaN(idx)) return;
+
+                if (action === 'toggle') {
+                    e.stopPropagation();
+                    proxyList[idx].enabled = !proxyList[idx].enabled;
+                    saveProxyList();
+                    // 同步區域 (啟用/停用時增刪區域)
+                    const url = proxyList[idx].url;
+                    const parsed = parseProxyUrl(url);
+                    if (parsed) {
+                        if (proxyList[idx].enabled) {
+                            addZoneForProxy(url, parsed.lat, parsed.lng, parsed.radius);
+                        } else {
+                            removeZoneForProxy(url);
+                        }
+                        initCityZones();
+                        if (showZones) updateCityCounts();
+                    }
+                    renderProxyList();
+                } else if (action === 'delete') {
+                    e.stopPropagation();
+                    if (confirm(`刪除代理 ${proxyList[idx].url} ？`)) {
+                        const url = proxyList[idx].url;
+                        // 移除對應區域
+                        removeZoneForProxy(url);
+                        proxyList.splice(idx, 1);
+                        saveProxyList();
+                        initCityZones();
+                        if (showZones) updateCityCounts();
+                        renderProxyList();
+                    }
+                }
+            });
+
+            // 添加代理按鈕
+            addProxyBtn.addEventListener('click', function() {
+                const url = newProxyInput.value.trim();
+                if (!url) { alert('請輸入代理網址'); return; }
+                try { new URL(url); } catch (e) { alert('無效的網址'); return; }
+                if (proxyList.some(p => p.url === url)) { alert('代理已存在'); return; }
+
+                // 解析是否為 point 格式
+                const parsed = parseProxyUrl(url);
+                proxyList.push({ url, enabled: true });
+                saveProxyList();
+                // 如果是 point，添加區域
+                if (parsed) {
+                    addZoneForProxy(url, parsed.lat, parsed.lng, parsed.radius);
+                    initCityZones();
+                    if (showZones) updateCityCounts();
+                }
+                renderProxyList();
+                newProxyInput.value = '';
+            });
+            newProxyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addProxyBtn.click(); });
+
+            // 儲存並重連
+            btnSaveProxy.addEventListener('click', function() {
+                saveProxyList();
+                proxyModal.classList.remove('active');
+                updateStatus('代理已更新，重新獲取資料...');
+                // 同步區域（確保全部一致）
+                syncZonesWithProxies(proxyList);
+                initCityZones();
+                if (showZones) updateCityCounts();
+                fetchAircraftStates();
+            });
+
+            // 清除全部
+            btnClearProxy.addEventListener('click', function() {
+                if (confirm('清除所有代理？')) {
+                    proxyList = [];
+                    saveProxyList();
+                    // 清空所有區域 (保留預設？但我們希望完全清空，因為沒有代理)
+                    CITY_ZONES = [];
+                    initCityZones();
+                    renderProxyList();
+                }
+            });
+
+            btnCloseProxy.addEventListener('click', function() {
+                proxyModal.classList.remove('active');
+            });
+            proxyModal.addEventListener('click', (e) => {
+                if (e.target === proxyModal) proxyModal.classList.remove('active');
+            });
+
+            document.getElementById('btn-proxy-settings').addEventListener('click', function() {
+                renderProxyList();
+                proxyModal.classList.add('active');
+            });
+
+            // 單位切換
+            btnUnitToggle.addEventListener('click', () => {
+                useImperialUnits = !useImperialUnits;
+                localStorage.setItem('useImperialUnits', useImperialUnits);
+                updateUnitButtonAppearance();
+                updateAircraftMarkers();
+                renderTrackedList();
+                updateStatus(`✅ 已切換為 ${useImperialUnits ? '英制 (英尺/節)' : '公制 (公尺/km/h)'}`, false, true);
+            });
+
+            // 其他按鈕
+            document.getElementById('btn-refresh').addEventListener('click', fetchAircraftStates);
+            document.getElementById('btn-clear-all').addEventListener('click', () => {
+                if (Object.keys(trackedAircraft).length && confirm('清除所有追蹤？')) {
+                    for (const icao of Object.keys(trackedAircraft)) stopTracking(icao);
+                    updateAircraftMarkers();
+                    renderTrackedList();
+                }
+            });
+            document.getElementById('btn-export').addEventListener('click', () => {
+                const blob = new Blob([JSON.stringify(trackedAircraft, null, 2)], { type: 'application/json' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `tracks-${new Date().toISOString()}.json`;
+                a.click();
+            });
+
+            // 搜尋
+            document.getElementById('search-input').addEventListener('input', (e) => {
+                const query = e.target.value.trim().toUpperCase();
+                if (!query) { renderTrackedList(); return; }
+                const entries = Object.entries(trackedAircraft).filter(([icao, d]) =>
+                    icao.toUpperCase().includes(query) || d.callsign.toUpperCase().includes(query)
+                );
+                if (!entries.length) {
+                    trackedListEl.innerHTML =
+                        '<div style="text-align:center;padding:40px;color:#666;">🔍 無匹配結果</div>';
+                } else {
+                    trackedListEl.innerHTML = entries.map(([icao, d]) => {
+                        const lastPos = d.positions[d.positions.length - 1];
+                        const alt = formatAlt(lastPos?.alt);
+                        const vel = formatSpd(lastPos?.vel != null ? lastPos.vel : d.computed_velocity);
+                        const isSelected = selectedTrackedIcao === icao;
+                        return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${d.routeColor}" onclick="window._selectTracked('${icao}')">
+                            <b>${d.is_active?'🟢':'⚫'} ${d.callsign}</b> <small>${icao}</small><br>
+                            <small>點位: ${d.positions.length} | 高度: ${alt} | 速度: ${vel}</small>
+                        </div>`;
+                    }).join('');
+                }
+            });
+
+            // 城市統計折疊
+            let cityStatsExpanded = true;
+            cityStatsToggle.addEventListener('click', function() {
+                cityStatsExpanded = !cityStatsExpanded;
+                const grid = document.getElementById('city-stats-grid');
+                if (cityStatsExpanded) {
+                    grid.style.display = 'grid';
+                    this.textContent = '▼ 城市覆蓋';
+                } else {
+                    grid.style.display = 'none';
+                    this.textContent = '▶ 城市覆蓋';
+                }
+            });
+
+            // ---------- 初始化 ----------
+            const saved = loadData();
+            trackedAircraft = saved;
+            for (const icao of Object.keys(trackedAircraft)) createRoutePolyline(icao);
+            renderTrackedList();
+
+            // 保證區域與代理一致 (loadProxyList 已做)
+            // 確保 CITY_ZONES 不為空 (至少有預設)
+            if (CITY_ZONES.length === 0) {
+                // 若為空，重新初始化預設
+                const presetPointProxies = PRESET_PROXIES.filter(p => p.url !== DEFAULT_PROXY);
+                CITY_ZONES = presetPointProxies.map((p, idx) => {
+                    const parsed = parseProxyUrl(p.url);
+                    if (!parsed) return null;
+                    return {
+                        name: presetZoneNames[idx] || `座標 (${parsed.lat}, ${parsed.lng})`,
+                        lat: parsed.lat,
+                        lng: parsed.lng,
+                        radius: 463,
+                        color: presetColors[idx % presetColors.length],
+                        proxyUrl: p.url
+                    };
+                }).filter(z => z !== null);
+            }
+
+            initCityZones();
+            setTimeout(() => {
+                if (showZones) updateCityCounts();
+            }, 300);
+
+            fetchAircraftStates();
+            setInterval(fetchAircraftStates, REFRESH_MS);
+            setInterval(saveData, 30000);
+
+            console.log('✈️ 17點代理網絡追蹤器已啟動 (自動同步城市區域)');
+            console.log('🌐 已啟用 ' + CITY_ZONES.length + ' 個城市探測點');
+            console.log('📡 新增 point 代理會自動創建區域，刪除時自動移除');
+        })();
+    </script>
+</body>
+</html>
