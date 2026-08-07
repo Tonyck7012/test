@@ -1106,6 +1106,9 @@
             let PROXY_REQUEST_INTERVAL = getSetting('proxyRequestInterval', 1);
             let REFRESH_INTERVAL = getSetting('refreshInterval', 1);
 
+            // 超時時間（60秒）
+            const STALE_TIMEOUT = 60 * 1000;
+
             // ============================================================
             //  1. 核心狀態
             // ============================================================
@@ -1230,7 +1233,7 @@
                 return CITY_NAME_MAP[key] || `座標 (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
             }
 
-            // ===== ★★★ 關鍵修改：初始城市列表設為空，預設不顯示任何圓圈 ★★★ =====
+            // ===== 初始城市列表設為空，預設不顯示任何圓圈 =====
             const INITIAL_CITY_ZONES = [];
 
             let CITY_ZONES = JSON.parse(JSON.stringify(INITIAL_CITY_ZONES));
@@ -1434,7 +1437,7 @@
             // ============================================================
             //  3. 地圖 & 核心數據
             // ============================================================
-            let allAircraftStates = [];
+            let allAircraftStates = []; // 每個元素: { icao24, callsign, ... , lastSeen }
             let trackedAircraft = {};
             let aircraftMarkers = {};
             let trackedPolylines = {};
@@ -1712,6 +1715,7 @@
                             on_ground: false,
                             velocity: ac.gs != null ? (ac.gs * 0.514444) : null,
                             true_track: ac.track,
+                            lastSeen: Date.now() // 添加时间戳
                         }));
                     } else if (data.states && Array.isArray(data.states)) {
                         states = data.states.filter(s => s[5] !== null && s[6] !== null).map(s => ({
@@ -1724,6 +1728,7 @@
                             on_ground: s[8] || false,
                             velocity: s[9],
                             true_track: s[10],
+                            lastSeen: Date.now()
                         }));
                     } else {
                         if (data.aircraft && Array.isArray(data.aircraft)) {
@@ -1737,6 +1742,7 @@
                                 on_ground: a.on_ground || false,
                                 velocity: a.gs || a.speed,
                                 true_track: a.track || a.heading,
+                                lastSeen: Date.now()
                             }));
                         } else {
                             throw new Error('不支援的資料格式');
@@ -1773,12 +1779,22 @@
                     if (result.success) {
                         successCount++;
                         const newStates = result.data;
+                        // 合併數據，更新 lastSeen
                         const mapData = new Map();
+                        // 先保留現有數據，但將要更新的飛機的 lastSeen 更新
                         for (const s of allAircraftStates) {
-                            if (s.icao24) mapData.set(s.icao24, s);
+                            mapData.set(s.icao24, s);
                         }
                         for (const s of newStates) {
-                            if (s.icao24) mapData.set(s.icao24, s);
+                            // 如果已存在，更新數據並重設 lastSeen
+                            if (mapData.has(s.icao24)) {
+                                const existing = mapData.get(s.icao24);
+                                // 合併，保留部分欄位
+                                Object.assign(existing, s);
+                                existing.lastSeen = Date.now();
+                            } else {
+                                mapData.set(s.icao24, s);
+                            }
                         }
                         allAircraftStates = Array.from(mapData.values());
                         recordTrackedPositions();
@@ -1992,22 +2008,25 @@
 
             // ----- 記錄位置（更新軌跡） -----
             function recordTrackedPositions() {
-                const now = Math.floor(Date.now() / 1000);
+                const now = Date.now();
                 for (const [icao, data] of Object.entries(trackedAircraft)) {
                     const state = allAircraftStates.find(s => s.icao24 === icao);
                     if (!state || state.latitude == null) {
-                        if (data.is_active && data.last_updated && (now - data.last_updated) > 600) data.is_active = false;
+                        // 檢查是否超時（60秒）
+                        if (data.is_active && data.last_updated && (now - data.last_updated * 1000) > STALE_TIMEOUT) {
+                            data.is_active = false;
+                        }
                         continue;
                     }
                     data.is_active = true;
-                    data.last_updated = now;
+                    data.last_updated = Math.floor(now / 1000);
                     if (state.callsign) data.callsign = state.callsign;
 
                     const last = data.positions[data.positions.length - 1];
                     let effectiveVel = state.velocity;
                     if (effectiveVel == null && last && data.positions.length >= 1) {
                         const computedVel = computeSpeedFromPositions([...data.positions, {
-                            time: now,
+                            time: Math.floor(now / 1000),
                             lat: state.latitude,
                             lng: state.longitude,
                             alt: state.baro_altitude,
@@ -2026,7 +2045,7 @@
 
                     if (isNewPosition) {
                         const newPos = {
-                            time: now,
+                            time: Math.floor(now / 1000),
                             lat: state.latitude,
                             lng: state.longitude,
                             alt: state.baro_altitude,
@@ -2140,13 +2159,30 @@
             }
 
             function updateAircraftMarkers() {
+                // ---- 1. 清理超時飛機（60秒未更新） ----
+                const now = Date.now();
+                allAircraftStates = allAircraftStates.filter(s => {
+                    if (now - s.lastSeen > STALE_TIMEOUT) {
+                        // 同時移除對應的標記（如果存在）
+                        if (aircraftMarkers[s.icao24]) {
+                            map.removeLayer(aircraftMarkers[s.icao24]);
+                            delete aircraftMarkers[s.icao24];
+                        }
+                        return false;
+                    }
+                    return true;
+                });
+
+                // ---- 2. 更新標記 ----
                 const bounds = map.getBounds();
                 const visible = allAircraftStates.filter(s => s.latitude && bounds.contains([s.latitude, s.longitude]))
                     .slice(0, MAX_VISIBLE_AIRCRAFT);
                 const newMarkers = {};
                 const processedIcaos = new Set();
 
+                // 處理追蹤飛機（只顯示活躍的）
                 for (const [icao, trackedData] of Object.entries(trackedAircraft)) {
+                    if (!trackedData.is_active) continue; // 跳過不活躍的
                     processedIcaos.add(icao);
                     let state = allAircraftStates.find(s => s.icao24 === icao);
                     let lat, lng, alt, vel, callsign, track;
@@ -2158,6 +2194,7 @@
                         callsign = state.callsign;
                         track = state.true_track;
                     } else if (trackedData.positions.length > 0) {
+                        // 如果沒有當前數據但還有歷史位置（且不活躍的情況已被跳過），這裡不會執行
                         const lastPos = trackedData.positions[trackedData.positions.length - 1];
                         lat = lastPos.lat;
                         lng = lastPos.lng;
@@ -2207,9 +2244,12 @@
                     }
                 }
 
+                // 普通飛機（可見範圍內且未追蹤）
                 for (const state of visible) {
                     const icao = state.icao24;
                     if (processedIcaos.has(icao)) continue;
+                    // 如果該飛機被追蹤但已不活躍，也不顯示普通標記
+                    if (trackedAircraft[icao] && !trackedAircraft[icao].is_active) continue;
                     processedIcaos.add(icao);
 
                     const angle = getAircraftAngle(state, null);
@@ -2251,6 +2291,7 @@
                     }
                 }
 
+                // 清理不再需要的標記
                 Object.keys(aircraftMarkers).forEach(icao => {
                     if (!newMarkers[icao] && !trackedAircraft[icao]) {
                         map.removeLayer(aircraftMarkers[icao]);
@@ -2668,7 +2709,7 @@
 
             fetchAircraftStates();
 
-            console.log('✈️ 漸層軌跡追蹤器已啟動（預設無圓圈）');
+            console.log('✈️ 漸層軌跡追蹤器已啟動（預設無圓圈，超時60秒移除）');
             console.log(`🌐 已載入 ${CITY_ZONES.length} 個城市探測點 (全部隱藏)`);
             console.log(`📡 總代理數: ${proxyList.length}，已啟用: ${proxyList.filter(p=>p.enabled).length}`);
             console.log(`⚙️ 設定: 最大顯示=${MAX_VISIBLE_AIRCRAFT}, 代理間隔=${PROXY_REQUEST_INTERVAL}s, 刷新間隔=${REFRESH_INTERVAL}s`);
