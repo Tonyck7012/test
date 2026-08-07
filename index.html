@@ -545,7 +545,8 @@
             color: #8890a0;
             margin-bottom: 12px;
         }
-        .modal input[type="text"] {
+        .modal input[type="text"],
+        .modal input[type="number"] {
             width: 100%;
             padding: 10px 14px;
             border-radius: 10px;
@@ -555,10 +556,27 @@
             font-size: 13px;
             outline: none;
             transition: 0.25s;
+            margin-bottom: 10px;
         }
-        .modal input[type="text"]:focus {
+        .modal input[type="text"]:focus,
+        .modal input[type="number"]:focus {
             border-color: var(--accent);
             box-shadow: 0 0 0 3px rgba(77, 166, 255, 0.12);
+        }
+        .modal .setting-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin-bottom: 12px;
+        }
+        .modal .setting-group label {
+            font-size: 12px;
+            color: #a8b0c0;
+            font-weight: 500;
+        }
+        .modal .setting-group .hint {
+            font-size: 10px;
+            color: #666;
         }
         .proxy-list {
             margin: 12px 0;
@@ -643,6 +661,29 @@
             gap: 8px;
             flex-wrap: wrap;
             margin-top: 12px;
+        }
+
+        /* ===== 预设城市按钮 ===== */
+        .preset-city-btn {
+            padding: 3px 10px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            background: rgba(26, 29, 37, 0.6);
+            color: var(--text);
+            cursor: pointer;
+            font-size: 11px;
+            transition: all 0.2s;
+            touch-action: manipulation;
+            user-select: none;
+            white-space: nowrap;
+        }
+        .preset-city-btn:hover {
+            background: var(--accent);
+            color: #fff;
+            border-color: var(--accent);
+        }
+        .preset-city-btn:active {
+            transform: scale(0.94);
         }
 
         /* ===== 地圖標籤 ===== */
@@ -865,6 +906,11 @@
             .city-zone-label .city-count {
                 font-size: 13px !important;
             }
+            /* 预设城市按钮在手机上缩小 */
+            .preset-city-btn {
+                font-size: 10px;
+                padding: 2px 8px;
+            }
         }
         @media (max-width: 480px) {
             #sidebar {
@@ -983,6 +1029,7 @@
             <button class="btn unit-toggle" id="btn-unit-toggle">📏 英尺/節</button>
             <button class="btn btn-outline" id="toggle-info-btn">🏷️ 隱藏標籤</button>
             <button class="btn btn-outline" id="toggle-zones-btn" style="border-color:rgba(255,215,0,0.3);color:var(--gold);">🌐 區域</button>
+            <button class="btn btn-outline" id="btn-settings">⚙️ 設定</button>
         </div>
     </div>
 
@@ -993,6 +1040,13 @@
         <div class="modal-content">
             <h3>📡 代理管理</h3>
             <p>每個點最大半徑 250 海里，啟用多個城市點即可擴大整體覆蓋範圍</p>
+
+            <!-- 预设城市快速添加 -->
+            <div style="margin: 10px 0;">
+                <div style="font-size:12px;color:#8890a0;margin-bottom:6px;">📍 快速添加默認城市代理：</div>
+                <div id="preset-cities" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+            </div>
+
             <div style="display:flex; gap:6px; margin:10px 0;">
                 <input type="text" id="new-proxy-input" placeholder="https://your-worker.workers.dev/" style="flex:1;" />
                 <button class="btn success" id="add-proxy-btn">➕ 添加</button>
@@ -1006,11 +1060,51 @@
         </div>
     </div>
 
+    <!-- ===== 設定模態 ===== -->
+    <div class="modal" id="settings-modal">
+        <div class="modal-content">
+            <h3>⚙️ 系統設定</h3>
+            <p>調整飛機顯示數量與請求時序</p>
+            <div class="setting-group">
+                <label for="max-visible">最大顯示飛機數量</label>
+                <input type="number" id="max-visible" min="10" max="50000" step="10" value="500" />
+                <span class="hint">地圖上同時顯示的飛機數量上限，影響效能</span>
+            </div>
+            <div class="setting-group">
+                <label for="proxy-interval">每個代理請求間隔 (秒)</label>
+                <input type="number" id="proxy-interval" min="0.1" max="10" step="0.1" value="1" />
+                <span class="hint">串聯多個代理時，每次請求之間的等待時間</span>
+            </div>
+            <div class="setting-group">
+                <label for="refresh-interval">完整輪詢間隔 (秒)</label>
+                <input type="number" id="refresh-interval" min="0.5" max="60" step="0.5" value="1" />
+                <span class="hint">完成所有代理請求後，到下一次開始輪詢的等待時間</span>
+            </div>
+            <div class="btn-group">
+                <button class="btn success" id="btn-save-settings">💾 儲存設定</button>
+                <button class="btn btn-outline" id="btn-close-settings">關閉</button>
+            </div>
+        </div>
+    </div>
+
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
     </script>
     <script>
         (function() {
             'use strict';
+
+            // ============================================================
+            //  0. 用戶設定 (可自定義)
+            // ============================================================
+            function getSetting(key, defaultValue) {
+                const val = localStorage.getItem(key);
+                if (val === null) return defaultValue;
+                return parseFloat(val) || defaultValue;
+            }
+
+            let MAX_VISIBLE_AIRCRAFT = getSetting('maxVisibleAircraft', 500);
+            let PROXY_REQUEST_INTERVAL = getSetting('proxyRequestInterval', 1);
+            let REFRESH_INTERVAL = getSetting('refreshInterval', 1);
 
             // ============================================================
             //  1. 核心狀態
@@ -1036,8 +1130,32 @@
             const btnSaveProxy = document.getElementById('btn-save-proxy');
             const btnClearProxy = document.getElementById('btn-clear-proxy');
             const btnCloseProxy = document.getElementById('btn-close-proxy');
+            const presetCitiesContainer = document.getElementById('preset-cities');
 
-            // ----- 城市名稱 -----
+            const settingsModal = document.getElementById('settings-modal');
+            const maxVisibleInput = document.getElementById('max-visible');
+            const proxyIntervalInput = document.getElementById('proxy-interval');
+            const refreshIntervalInput = document.getElementById('refresh-interval');
+            const btnSaveSettings = document.getElementById('btn-save-settings');
+            const btnCloseSettings = document.getElementById('btn-close-settings');
+
+            // ----- 城市名稱與座標 (用於快速添加) -----
+            const PRESET_CITIES = [
+                { name: '香港', lat: 22.3, lng: 114.1 },
+                { name: '台北', lat: 23.5, lng: 121.5 },
+                { name: '東京', lat: 35.6, lng: 139.6 },
+                { name: '首爾', lat: 37.5, lng: 127.0 },
+                { name: '上海', lat: 31.2, lng: 121.5 },
+                { name: '北京', lat: 39.9, lng: 116.4 },
+                { name: '曼谷', lat: 13.7, lng: 100.5 },
+                { name: '新加坡', lat: 1.35, lng: 103.99 },
+                { name: '杜拜', lat: 25.2, lng: 55.3 },
+                { name: '倫敦', lat: 51.47, lng: -0.45 },
+                { name: '紐約', lat: 40.64, lng: -73.77 },
+                { name: '悉尼', lat: -33.94, lng: 151.17 }
+            ];
+
+            // ----- 城市名稱映射 (用於顯示) -----
             const CITY_NAME_MAP = {
                 '22.3,114.1': '香港',
                 '22.3,107.5': '河內',
@@ -1112,53 +1230,36 @@
                 return CITY_NAME_MAP[key] || `座標 (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
             }
 
-            // ----- 初始城市 -----
-            const INITIAL_CITY_ZONES = [
-                { name: '香港', lat: 22.3, lng: 114.1, radius: 463, color: '#ffd700' },
-                { name: '河內', lat: 22.3, lng: 107.5, radius: 463, color: '#ff6b6b' },
-                { name: '台北', lat: 23.5, lng: 121.5, radius: 463, color: '#ff5d8f' },
-                { name: '上海', lat: 31.2, lng: 121.5, radius: 463, color: '#4da6ff' },
-                { name: '北京', lat: 39.9, lng: 116.4, radius: 463, color: '#ffd93d' },
-                { name: '瀋陽', lat: 41.8, lng: 123.4, radius: 463, color: '#ff8c42' },
-                { name: '首爾', lat: 37.5, lng: 127.0, radius: 463, color: '#ff6b6b' },
-                { name: '東京', lat: 35.6, lng: 139.6, radius: 463, color: '#ff6b6b' },
-                { name: '大阪', lat: 34.6, lng: 135.5, radius: 463, color: '#a66cff' },
-                { name: '永珍', lat: 18.0, lng: 105.8, radius: 463, color: '#6bcb77' },
-                { name: '曼谷', lat: 13.7, lng: 100.5, radius: 463, color: '#ff8c42' },
-                { name: '吉隆坡', lat: 3.1, lng: 101.6, radius: 463, color: '#6bcb77' },
-                { name: '雅加達', lat: -6.2, lng: 106.8, radius: 463, color: '#ff5d8f' },
-                { name: '德里', lat: 28.6, lng: 77.2, radius: 463, color: '#a66cff' },
-                { name: '孟買', lat: 19.0, lng: 72.8, radius: 463, color: '#ff8c42' },
-                { name: '杜拜', lat: 25.2, lng: 55.3, radius: 463, color: '#ffd700' },
-                { name: '多哈', lat: 25.2, lng: 51.5, radius: 463, color: '#4da6ff' }
-            ];
+            // ===== ★★★ 關鍵修改：初始城市列表設為空，預設不顯示任何圓圈 ★★★ =====
+            const INITIAL_CITY_ZONES = [];
 
             let CITY_ZONES = JSON.parse(JSON.stringify(INITIAL_CITY_ZONES));
             let cityZoneLayers = [];
             let cityZoneMarkers = [];
             let showZones = true;
 
-            // ----- 代理 -----
+            // ----- 代理 (所有預設代理預設為 disabled) -----
             const ORIGINAL_PROXIES = [
                 { url: 'https://fancy-grass-efff.tonyck7012.workers.dev/', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/22.3/114.1/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/22.3/107.5/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/23.5/121.5/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/31.2/121.5/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/39.9/116.4/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/41.8/123.4/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/35.6/139.6/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/34.6/135.5/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/18.0/105.8/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/13.7/100.5/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/3.1/101.6/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/-6.2/106.8/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/28.6/77.2/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/19.0/72.8/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/25.2/55.3/250', enabled: true },
-                { url: 'https://api.airplanes.live/v2/point/25.2/51.5/250', enabled: true }
+                { url: 'https://api.airplanes.live/v2/point/22.3/114.1/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/22.3/107.5/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/23.5/121.5/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/31.2/121.5/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/39.9/116.4/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/41.8/123.4/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/35.6/139.6/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/34.6/135.5/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/18.0/105.8/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/13.7/100.5/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/3.1/101.6/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/-6.2/106.8/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/28.6/77.2/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/19.0/72.8/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/25.2/55.3/250', enabled: false },
+                { url: 'https://api.airplanes.live/v2/point/25.2/51.5/250', enabled: false }
             ];
 
+            // 所有新增的代理 URL 也預設為 disabled
             const NEW_PROXY_URLS = [
                 'https://api.airplanes.live/v2/point/35.760/140.380/250',
                 'https://api.airplanes.live/v2/point/37.460/126.440/250',
@@ -1209,11 +1310,11 @@
                 'https://api.airplanes.live/v2/point/21.320/-157.920/250',
                 'https://api.airplanes.live/v2/point/61.170/-149.990/250',
                 'https://api.airplanes.live/v2/point/37.740/-25.690/250'
-            ];
+            ].map(url => ({ url, enabled: false }));
 
             const allProxyUrls = new Set();
             const PRESET_PROXIES = [];
-            [...ORIGINAL_PROXIES, ...NEW_PROXY_URLS.map(url => ({ url, enabled: true }))].forEach(p => {
+            [...ORIGINAL_PROXIES, ...NEW_PROXY_URLS].forEach(p => {
                 if (!allProxyUrls.has(p.url)) {
                     allProxyUrls.add(p.url);
                     PRESET_PROXIES.push(p);
@@ -1328,7 +1429,7 @@
             }
 
             loadProxyList();
-            console.log(`✅ 已載入 ${proxyList.length} 個代理節點`);
+            console.log(`✅ 已載入 ${proxyList.length} 個代理節點 (全部預設禁用)`);
 
             // ============================================================
             //  3. 地圖 & 核心數據
@@ -1340,11 +1441,11 @@
             let selectedTrackedIcao = null;
             let useImperialUnits = localStorage.getItem('useImperialUnits') !== 'false';
             let showLabels = true;
-            const REFRESH_MS = 1000;
             const MAX_POS = 2000;
             const STORAGE_KEY = 'opensky_final_v2';
             const ROUTE_COLORS = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4da6ff', '#ff8c42', '#a66cff', '#ff5d8f', '#00d2ff'];
             let colorIdx = 0;
+            let refreshTimer = null;
 
             // ----- 側邊欄切換（含遮罩） -----
             function toggleSidebar(open) {
@@ -1368,7 +1469,6 @@
                 }
             }
 
-            // 點擊遮罩關閉側邊欄
             overlay.addEventListener('click', function() {
                 if (window.innerWidth <= 768) {
                     toggleSidebar(false);
@@ -1378,7 +1478,6 @@
             function handleResize() {
                 if (window.innerWidth <= 768) {
                     sidebar.classList.remove('collapsed');
-                    // 如果側邊欄打開，遮罩顯示，但保持狀態
                 } else {
                     sidebar.classList.remove('open');
                     overlay.classList.remove('active');
@@ -1430,7 +1529,7 @@
             }, 150);
 
             // ============================================================
-            //  4. 城市區域
+            //  4. 城市區域 (圓圈)
             // ============================================================
             function initCityZones() {
                 cityZoneLayers.forEach(l => map.removeLayer(l));
@@ -1691,7 +1790,7 @@
                         updateStatus(`❌ 代理 ${i+1} 失敗: ${result.error}`, true);
                     }
                     if (i < enabled.length - 1) {
-                        await new Promise(resolve => setTimeout(resolve, 1000));
+                        await new Promise(resolve => setTimeout(resolve, PROXY_REQUEST_INTERVAL * 1000));
                     }
                 }
                 updateStatus(`✅ 完成: ${successCount}/${enabled.length} · ${allAircraftStates.length} 架`, false, successCount > 0);
@@ -1700,8 +1799,9 @@
             }
 
             function scheduleNext() {
+                if (refreshTimer) clearTimeout(refreshTimer);
                 if (!isFetching) {
-                    setTimeout(() => { fetchAircraftStates(); }, REFRESH_MS);
+                    refreshTimer = setTimeout(() => { fetchAircraftStates(); }, REFRESH_INTERVAL * 1000);
                 }
             }
 
@@ -1976,7 +2076,6 @@
             //  10. 飛機標記（箭頭，無脈衝，手機版放大）
             // ============================================================
             function createAircraftIcon(angle, color, isTracked, size) {
-                // 手機版放大圖標
                 const isMobile = window.innerWidth <= 768;
                 const s = isTracked ? (size || (isMobile ? 34 : 28)) : (size || (isMobile ? 28 : 22));
                 const strokeW = isTracked ? 2 : 1.5;
@@ -2043,7 +2142,7 @@
             function updateAircraftMarkers() {
                 const bounds = map.getBounds();
                 const visible = allAircraftStates.filter(s => s.latitude && bounds.contains([s.latitude, s.longitude]))
-                .slice(0, 500);//  這裡的 10000 即為最大顯示數量
+                    .slice(0, MAX_VISIBLE_AIRCRAFT);
                 const newMarkers = {};
                 const processedIcaos = new Set();
 
@@ -2240,7 +2339,7 @@
             }
 
             // ============================================================
-            //  13. 代理 UI
+            //  13. 代理 UI + 预设城市
             // ============================================================
             function renderProxyList() {
                 if (!proxyList.length) {
@@ -2263,6 +2362,38 @@
                     proxyListEl.parentNode.appendChild(footer);
                 }
                 footer.textContent = `共 ${total} 個代理，已啟用 ${enabled} 個`;
+            }
+
+            // 渲染预设城市按钮
+            function renderPresetCities() {
+                presetCitiesContainer.innerHTML = '';
+                PRESET_CITIES.forEach(city => {
+                    const btn = document.createElement('button');
+                    btn.className = 'preset-city-btn';
+                    btn.textContent = city.name;
+                    btn.title = `添加 ${city.name} 代理 (${city.lat}, ${city.lng})`;
+                    btn.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        addPresetProxy(city.lat, city.lng, city.name);
+                    });
+                    presetCitiesContainer.appendChild(btn);
+                });
+            }
+
+            // 添加预设城市代理
+            function addPresetProxy(lat, lng, name) {
+                const url = `https://api.airplanes.live/v2/point/${lat}/${lng}/250`;
+                if (proxyList.some(p => p.url === url)) {
+                    updateStatus(`⚠️ ${name} 代理已存在`, true);
+                    return;
+                }
+                proxyList.push({ url, enabled: true });
+                saveProxyList();
+                syncZonesWithProxies(proxyList);
+                initCityZones();
+                if (showZones) updateCityCounts();
+                renderProxyList();
+                updateStatus(`✅ 已添加 ${name} 代理`, false, true);
             }
 
             proxyListEl.addEventListener('click', function(e) {
@@ -2341,11 +2472,112 @@
 
             document.getElementById('btn-proxy-settings').addEventListener('click', function() {
                 renderProxyList();
+                renderPresetCities();
                 proxyModal.classList.add('active');
             });
 
             // ============================================================
-            //  14. 其他控制項
+            //  14. 設定模態
+            // ============================================================
+            function openSettings() {
+                maxVisibleInput.value = MAX_VISIBLE_AIRCRAFT;
+                proxyIntervalInput.value = PROXY_REQUEST_INTERVAL;
+                refreshIntervalInput.value = REFRESH_INTERVAL;
+                settingsModal.classList.add('active');
+            }
+
+            function closeSettings() {
+                settingsModal.classList.remove('active');
+            }
+
+            function saveSettings() {
+                let maxVis = parseInt(maxVisibleInput.value);
+                let proxyInt = parseFloat(proxyIntervalInput.value);
+                let refreshInt = parseFloat(refreshIntervalInput.value);
+                if (isNaN(maxVis) || maxVis < 10) maxVis = 10;
+                if (isNaN(proxyInt) || proxyInt < 0.1) proxyInt = 0.1;
+                if (isNaN(refreshInt) || refreshInt < 0.5) refreshInt = 0.5;
+
+                MAX_VISIBLE_AIRCRAFT = maxVis;
+                PROXY_REQUEST_INTERVAL = proxyInt;
+                REFRESH_INTERVAL = refreshInt;
+
+                localStorage.setItem('maxVisibleAircraft', maxVis);
+                localStorage.setItem('proxyRequestInterval', proxyInt);
+                localStorage.setItem('refreshInterval', refreshInt);
+
+                if (refreshTimer) {
+                    clearTimeout(refreshTimer);
+                    refreshTimer = null;
+                }
+                if (!isFetching) {
+                    scheduleNext();
+                }
+                updateAircraftMarkers();
+                updateStatus('✅ 設定已儲存', false, true);
+                closeSettings();
+            }
+
+            document.getElementById('btn-settings').addEventListener('click', openSettings);
+            btnSaveSettings.addEventListener('click', saveSettings);
+            btnCloseSettings.addEventListener('click', closeSettings);
+            settingsModal.addEventListener('click', (e) => {
+                if (e.target === settingsModal) closeSettings();
+            });
+
+            // ============================================================
+            //  15. 地圖點擊添加代理（核心功能）
+            // ============================================================
+            map.on('click', function(e) {
+                const lat = e.latlng.lat;
+                const lng = e.latlng.lng;
+                const latFixed = lat.toFixed(4);
+                const lngFixed = lng.toFixed(4);
+                const url = `https://api.airplanes.live/v2/point/${lat}/${lng}/250`;
+
+                // 檢查是否已存在
+                const exists = proxyList.some(p => p.url === url);
+
+                const content = `
+                    <div style="padding:8px;min-width:200px;color:#e8ecf0;">
+                        <div style="margin-bottom:6px;font-weight:600;">📍 點擊位置</div>
+                        <div>緯度: ${latFixed}</div>
+                        <div>經度: ${lngFixed}</div>
+                        ${exists ? '<div style="color:#ffd93d;margin-top:4px;">⚠️ 該代理已存在</div>' : ''}
+                        <button id="add-proxy-from-map" style="margin-top:8px;padding:4px 16px;background:#4da6ff;border:none;border-radius:4px;color:#fff;cursor:pointer;font-weight:600;${exists?'opacity:0.5;pointer-events:none;':''}">${exists ? '已添加' : '➕ 添加為代理'}</button>
+                    </div>
+                `;
+                const popup = L.popup()
+                    .setLatLng(e.latlng)
+                    .setContent(content)
+                    .openOn(map);
+
+                if (!exists) {
+                    setTimeout(() => {
+                        const btn = document.getElementById('add-proxy-from-map');
+                        if (btn) {
+                            btn.onclick = function() {
+                                if (proxyList.some(p => p.url === url)) {
+                                    updateStatus('⚠️ 該代理已存在', true);
+                                    map.closePopup();
+                                    return;
+                                }
+                                proxyList.push({ url, enabled: true });
+                                saveProxyList();
+                                syncZonesWithProxies(proxyList);
+                                initCityZones();
+                                if (showZones) updateCityCounts();
+                                renderProxyList();
+                                updateStatus(`✅ 已添加代理 (${latFixed}, ${lngFixed})`, false, true);
+                                map.closePopup();
+                            };
+                        }
+                    }, 50);
+                }
+            });
+
+            // ============================================================
+            //  16. 其他控制項
             // ============================================================
             btnUnitToggle.addEventListener('click', () => {
                 useImperialUnits = !useImperialUnits;
@@ -2400,7 +2632,7 @@
                 }
             });
 
-            let cityStatsExpanded = false; // 手機版預設折疊
+            let cityStatsExpanded = false;
             cityStatsToggle.addEventListener('click', function() {
                 cityStatsExpanded = !cityStatsExpanded;
                 const grid = document.getElementById('city-stats-grid');
@@ -2412,14 +2644,13 @@
                     this.textContent = '▶ 城市覆蓋';
                 }
             });
-            // 初始折疊（手機版）
             if (window.innerWidth <= 768) {
                 document.getElementById('city-stats-grid').style.display = 'none';
                 cityStatsToggle.textContent = '▶ 城市覆蓋';
             }
 
             // ============================================================
-            //  15. 初始化
+            //  17. 初始化
             // ============================================================
             const saved = loadData();
             trackedAircraft = saved;
@@ -2437,9 +2668,10 @@
 
             fetchAircraftStates();
 
-            console.log('✈️ 漸層軌跡追蹤器已啟動（手機優化版）');
-            console.log(`🌐 已載入 ${CITY_ZONES.length} 個城市探測點`);
+            console.log('✈️ 漸層軌跡追蹤器已啟動（預設無圓圈）');
+            console.log(`🌐 已載入 ${CITY_ZONES.length} 個城市探測點 (全部隱藏)`);
             console.log(`📡 總代理數: ${proxyList.length}，已啟用: ${proxyList.filter(p=>p.enabled).length}`);
+            console.log(`⚙️ 設定: 最大顯示=${MAX_VISIBLE_AIRCRAFT}, 代理間隔=${PROXY_REQUEST_INTERVAL}s, 刷新間隔=${REFRESH_INTERVAL}s`);
 
         })();
     </script>
