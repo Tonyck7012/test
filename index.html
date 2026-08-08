@@ -361,6 +361,10 @@
             background: #555;
             animation: none;
         }
+        .tracked-card .status-dot.warning {
+            background: #ff4444;
+            animation: pulse-dot 0.8s ease-in-out infinite;
+        }
         @keyframes pulse-dot {
             0%,
             100% {
@@ -371,6 +375,24 @@
                 opacity: 0.4;
                 transform: scale(0.7);
             }
+        }
+        .tracked-card .stop-btn {
+            position: absolute;
+            top: 6px;
+            right: 8px;
+            background: transparent;
+            border: none;
+            color: #666;
+            font-size: 16px;
+            cursor: pointer;
+            padding: 0 4px;
+            transition: 0.2s;
+            line-height: 1;
+            z-index: 2;
+        }
+        .tracked-card .stop-btn:hover {
+            color: var(--danger);
+            transform: scale(1.2);
         }
 
         /* ===== 底部按鈕 ===== */
@@ -728,8 +750,17 @@
             padding: 4px 12px;
             box-shadow: 0 0 24px rgba(0, 0, 0, 0.7);
         }
+        .aircraft-tooltip.warning {
+            border-color: #ff4444 !important;
+            color: #ff6666 !important;
+        }
+        .aircraft-tooltip.tracked.warning {
+            border-color: #ff2222 !important;
+            color: #ff4444 !important;
+            box-shadow: 0 0 30px rgba(255, 0, 0, 0.3) !important;
+        }
 
-        /* ===== 城市區域標籤 ===== */
+        /* ===== 城市區域標籤（防重疊） ===== */
         .city-zone-label {
             background: rgba(0, 0, 0, 0.8);
             backdrop-filter: blur(6px);
@@ -746,12 +777,19 @@
             pointer-events: none;
             user-select: none;
             min-width: 48px;
+            max-width: 70px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             transition: 0.3s;
         }
         .city-zone-label .city-name {
             font-size: 10px;
             opacity: 0.85;
             letter-spacing: 0.3px;
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
         .city-zone-label .city-count {
             font-size: 16px;
@@ -772,7 +810,7 @@
             font-weight: 400;
         }
 
-        /* ===== 飛機圖標（無脈衝動畫） ===== */
+        /* ===== 飛機圖標 ===== */
         .aircraft-icon {
             transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
             will-change: transform;
@@ -780,6 +818,9 @@
         }
         .aircraft-icon.tracked {
             filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.7));
+        }
+        .aircraft-icon.warning {
+            filter: drop-shadow(0 0 16px rgba(255, 0, 0, 0.6)) !important;
         }
 
         /* ===== 軌跡流動動畫 ===== */
@@ -872,14 +913,12 @@
             .modal-content {
                 padding: 20px;
             }
-            /* 手機上城市統計預設折疊 */
             .city-stats-grid {
                 display: none;
             }
             .city-stats-toggle {
                 font-size: 10px;
             }
-            /* 飛機標籤字體縮小 */
             .aircraft-tooltip {
                 font-size: 9px !important;
                 padding: 2px 6px !important;
@@ -889,16 +928,15 @@
                 font-size: 10px !important;
                 padding: 3px 8px !important;
             }
-            /* 機場標籤 */
             .airport-tooltip {
                 font-size: 11px !important;
                 padding: 2px 12px !important;
             }
-            /* 城市區域標籤 */
             .city-zone-label {
                 font-size: 9px !important;
                 padding: 2px 6px !important;
                 min-width: 36px !important;
+                max-width: 56px !important;
             }
             .city-zone-label .city-name {
                 font-size: 8px !important;
@@ -906,7 +944,6 @@
             .city-zone-label .city-count {
                 font-size: 13px !important;
             }
-            /* 预设城市按钮在手机上缩小 */
             .preset-city-btn {
                 font-size: 10px;
                 padding: 2px 8px;
@@ -978,7 +1015,6 @@
             .sidebar-overlay {
                 display: none !important;
             }
-            /* 桌面端城市統計顯示 */
             .city-stats-grid {
                 display: grid !important;
             }
@@ -1041,7 +1077,6 @@
             <h3>📡 代理管理</h3>
             <p>每個點最大半徑 250 海里，啟用多個城市點即可擴大整體覆蓋範圍</p>
 
-            <!-- 预设城市快速添加 -->
             <div style="margin: 10px 0;">
                 <div style="font-size:12px;color:#8890a0;margin-bottom:6px;">📍 快速添加默認城市代理：</div>
                 <div id="preset-cities" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
@@ -1106,8 +1141,9 @@
             let PROXY_REQUEST_INTERVAL = getSetting('proxyRequestInterval', 1);
             let REFRESH_INTERVAL = getSetting('refreshInterval', 1);
 
-            // 超時時間（60秒）
-            const STALE_TIMEOUT = 60 * 1000;
+            // ===== 超時設定 =====
+            const WARNING_TIMEOUT = 3 * 60 * 1000;   // 3分鐘 → 紅色警告
+            const STALE_TIMEOUT = 5 * 60 * 1000;     // 5分鐘 → 移除
 
             // ============================================================
             //  1. 核心狀態
@@ -1241,89 +1277,7 @@
             let cityZoneMarkers = [];
             let showZones = true;
 
-            // ----- 代理 (所有預設代理預設為 disabled) -----
-            const ORIGINAL_PROXIES = [
-                { url: 'https://fancy-grass-efff.tonyck7012.workers.dev/', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/22.3/114.1/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/22.3/107.5/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/23.5/121.5/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/31.2/121.5/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/39.9/116.4/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/41.8/123.4/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/35.6/139.6/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/34.6/135.5/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/18.0/105.8/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/13.7/100.5/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/3.1/101.6/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/-6.2/106.8/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/28.6/77.2/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/19.0/72.8/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/25.2/55.3/250', enabled: false },
-                { url: 'https://api.airplanes.live/v2/point/25.2/51.5/250', enabled: false }
-            ];
-
-            // 所有新增的代理 URL 也預設為 disabled
-            const NEW_PROXY_URLS = [
-                'https://api.airplanes.live/v2/point/35.760/140.380/250',
-                'https://api.airplanes.live/v2/point/37.460/126.440/250',
-                'https://api.airplanes.live/v2/point/40.080/116.580/250',
-                'https://api.airplanes.live/v2/point/31.140/121.800/250',
-                'https://api.airplanes.live/v2/point/25.070/121.230/250',
-                'https://api.airplanes.live/v2/point/1.350/103.990/250',
-                'https://api.airplanes.live/v2/point/13.680/100.750/250',
-                'https://api.airplanes.live/v2/point/14.500/121.010/250',
-                'https://api.airplanes.live/v2/point/-6.120/106.650/250',
-                'https://api.airplanes.live/v2/point/28.560/77.100/250',
-                'https://api.airplanes.live/v2/point/19.090/72.860/250',
-                'https://api.airplanes.live/v2/point/25.250/55.360/250',
-                'https://api.airplanes.live/v2/point/41.260/28.740/250',
-                'https://api.airplanes.live/v2/point/24.950/46.700/250',
-                'https://api.airplanes.live/v2/point/51.470/-0.450/250',
-                'https://api.airplanes.live/v2/point/49.000/2.550/250',
-                'https://api.airplanes.live/v2/point/50.030/8.570/250',
-                'https://api.airplanes.live/v2/point/52.300/4.760/250',
-                'https://api.airplanes.live/v2/point/40.470/-3.560/250',
-                'https://api.airplanes.live/v2/point/41.800/12.250/250',
-                'https://api.airplanes.live/v2/point/47.460/8.540/250',
-                'https://api.airplanes.live/v2/point/55.610/12.650/250',
-                'https://api.airplanes.live/v2/point/52.160/20.960/250',
-                'https://api.airplanes.live/v2/point/37.930/23.940/250',
-                'https://api.airplanes.live/v2/point/40.640/-73.770/250',
-                'https://api.airplanes.live/v2/point/41.970/-87.900/250',
-                'https://api.airplanes.live/v2/point/33.640/-84.420/250',
-                'https://api.airplanes.live/v2/point/32.890/-97.040/250',
-                'https://api.airplanes.live/v2/point/33.940/-118.400/250',
-                'https://api.airplanes.live/v2/point/37.610/-122.370/250',
-                'https://api.airplanes.live/v2/point/47.450/-122.300/250',
-                'https://api.airplanes.live/v2/point/43.670/-79.620/250',
-                'https://api.airplanes.live/v2/point/25.790/-80.290/250',
-                'https://api.airplanes.live/v2/point/39.850/-104.670/250',
-                'https://api.airplanes.live/v2/point/38.950/-77.450/250',
-                'https://api.airplanes.live/v2/point/19.430/-99.070/250',
-                'https://api.airplanes.live/v2/point/-33.940/151.170/250',
-                'https://api.airplanes.live/v2/point/-37.660/144.840/250',
-                'https://api.airplanes.live/v2/point/-37.000/174.790/250',
-                'https://api.airplanes.live/v2/point/-23.430/-46.470/250',
-                'https://api.airplanes.live/v2/point/-34.820/-58.530/250',
-                'https://api.airplanes.live/v2/point/4.700/-74.140/250',
-                'https://api.airplanes.live/v2/point/-12.020/-77.110/250',
-                'https://api.airplanes.live/v2/point/-26.130/28.240/250',
-                'https://api.airplanes.live/v2/point/30.120/31.400/250',
-                'https://api.airplanes.live/v2/point/8.970/38.790/250',
-                'https://api.airplanes.live/v2/point/21.320/-157.920/250',
-                'https://api.airplanes.live/v2/point/61.170/-149.990/250',
-                'https://api.airplanes.live/v2/point/37.740/-25.690/250'
-            ].map(url => ({ url, enabled: false }));
-
-            const allProxyUrls = new Set();
-            const PRESET_PROXIES = [];
-            [...ORIGINAL_PROXIES, ...NEW_PROXY_URLS].forEach(p => {
-                if (!allProxyUrls.has(p.url)) {
-                    allProxyUrls.add(p.url);
-                    PRESET_PROXIES.push(p);
-                }
-            });
-
+            // ----- 代理列表（无预设，仅存储用户添加的） -----
             let proxyList = [];
 
             // ============================================================
@@ -1399,30 +1353,22 @@
                 });
             }
 
-            // ----- 代理持久化 -----
+            // ----- 代理持久化 (无预设) -----
             function loadProxyList() {
                 try {
                     const raw = localStorage.getItem('proxyList');
                     if (raw) {
                         const parsed = JSON.parse(raw);
-                        if (Array.isArray(parsed) && parsed.length) {
-                            const presetMap = new Map();
-                            PRESET_PROXIES.forEach(p => presetMap.set(p.url, p.enabled));
-                            const merged = PRESET_PROXIES.map(p => {
-                                const found = parsed.find(pp => pp.url === p.url);
-                                return { url: p.url, enabled: found ? found.enabled : p.enabled };
-                            });
-                            parsed.forEach(p => {
-                                if (!presetMap.has(p.url)) merged.push({ url: p.url, enabled: p.enabled });
-                            });
-                            proxyList = merged;
+                        if (Array.isArray(parsed)) {
+                            proxyList = parsed;
                             syncZonesWithProxies(proxyList);
                             saveProxyList();
                             return;
                         }
                     }
                 } catch (e) { /* ignore */ }
-                proxyList = JSON.parse(JSON.stringify(PRESET_PROXIES));
+                // 无预设，初始为空
+                proxyList = [];
                 syncZonesWithProxies(proxyList);
                 saveProxyList();
             }
@@ -1432,12 +1378,12 @@
             }
 
             loadProxyList();
-            console.log(`✅ 已載入 ${proxyList.length} 個代理節點 (全部預設禁用)`);
+            console.log(`✅ 已載入 ${proxyList.length} 個代理節點 (全為用戶添加)`);
 
             // ============================================================
             //  3. 地圖 & 核心數據
             // ============================================================
-            let allAircraftStates = []; // 每個元素: { icao24, callsign, ... , lastSeen }
+            let allAircraftStates = [];
             let trackedAircraft = {};
             let aircraftMarkers = {};
             let trackedPolylines = {};
@@ -1492,7 +1438,7 @@
             window.addEventListener('resize', handleResize);
             setTimeout(handleResize, 100);
 
-            // ----- 地圖 -----
+            // ----- 地圖 (移除香港機場高亮) -----
             const HKG_COORDS = [22.3193, 114.1694];
             const map = L.map('map', { center: HKG_COORDS, zoom: 10, preferCanvas: true });
             L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
@@ -1501,38 +1447,10 @@
                 maxZoom: 19
             }).addTo(map);
 
-            const airportMarker = L.circleMarker(HKG_COORDS, {
-                radius: 9,
-                fillColor: '#ffd700',
-                color: '#ffffff',
-                weight: 2.5,
-                fillOpacity: 1,
-                zIndexOffset: 2000
-            }).addTo(map);
-            airportMarker.bindTooltip('🛫 香港國際機場 (HKG)', {
-                permanent: true,
-                direction: 'top',
-                className: 'airport-tooltip',
-                offset: [0, -15]
-            });
-            const pulseCircle = L.circleMarker(HKG_COORDS, {
-                radius: 14,
-                fillColor: '#ffd700',
-                fillOpacity: 0.25,
-                color: '#ffd700',
-                weight: 1.5,
-                opacity: 0.6,
-                zIndexOffset: 1999
-            }).addTo(map);
-            let growing = true;
-            setInterval(() => {
-                const r = pulseCircle.getRadius();
-                if (growing) { pulseCircle.setRadius(r + 0.5); if (r > 20) growing = false; } else { pulseCircle.setRadius(r -
-                        0.5); if (r < 12) growing = true; }
-            }, 150);
+            // 不再添加香港机场标记和脉动圈
 
             // ============================================================
-            //  4. 城市區域 (圓圈)
+            //  4. 城市區域 (圓圈) – 增加點擊取消功能
             // ============================================================
             function initCityZones() {
                 cityZoneLayers.forEach(l => map.removeLayer(l));
@@ -1542,6 +1460,7 @@
 
                 CITY_ZONES.forEach((zone, idx) => {
                     const color = zone.color || '#4da6ff';
+
                     const circle = L.circle([zone.lat, zone.lng], {
                         radius: zone.radius * 1000,
                         color: color,
@@ -1549,9 +1468,27 @@
                         opacity: 0.4,
                         fillColor: color,
                         fillOpacity: 0.07,
-                        interactive: false,
+                        interactive: true,
                         zIndexOffset: 50
                     }).addTo(map);
+                    circle.on('click', function(e) {
+                        L.DomEvent.stopPropagation(e);
+                        const url = zone.proxyUrl;
+                        if (!url) return;
+                        if (confirm(`確定要移除代理 ${url} 及其覆蓋範圍嗎？`)) {
+                            const idxInProxy = proxyList.findIndex(p => p.url === url);
+                            if (idxInProxy !== -1) {
+                                proxyList.splice(idxInProxy, 1);
+                                saveProxyList();
+                                removeZoneForProxy(url);
+                                syncZonesWithProxies(proxyList);
+                                initCityZones();
+                                if (showZones) updateCityCounts();
+                                renderProxyList();
+                                updateStatus(`已移除代理 ${url}`, false, true);
+                            }
+                        }
+                    });
                     cityZoneLayers.push(circle);
 
                     const innerCircle = L.circle([zone.lat, zone.lng], {
@@ -1715,7 +1652,7 @@
                             on_ground: false,
                             velocity: ac.gs != null ? (ac.gs * 0.514444) : null,
                             true_track: ac.track,
-                            lastSeen: Date.now() // 添加时间戳
+                            lastSeen: Date.now()
                         }));
                     } else if (data.states && Array.isArray(data.states)) {
                         states = data.states.filter(s => s[5] !== null && s[6] !== null).map(s => ({
@@ -1779,17 +1716,13 @@
                     if (result.success) {
                         successCount++;
                         const newStates = result.data;
-                        // 合併數據，更新 lastSeen
                         const mapData = new Map();
-                        // 先保留現有數據，但將要更新的飛機的 lastSeen 更新
                         for (const s of allAircraftStates) {
                             mapData.set(s.icao24, s);
                         }
                         for (const s of newStates) {
-                            // 如果已存在，更新數據並重設 lastSeen
                             if (mapData.has(s.icao24)) {
                                 const existing = mapData.get(s.icao24);
-                                // 合併，保留部分欄位
                                 Object.assign(existing, s);
                                 existing.lastSeen = Date.now();
                             } else {
@@ -1873,7 +1806,7 @@
             }
 
             // ============================================================
-            //  9. 軌跡動態樣式（粗細 + 鮮艷度）
+            //  9. 軌跡動態樣式（粗細 + 鮮艷度）— 調整為更顯眼
             // ============================================================
             function hexToHsl(hex) {
                 let r = parseInt(hex.slice(1, 3), 16) / 255;
@@ -1929,17 +1862,19 @@
                 const maxSpeed = 300;
                 const factor = Math.min(speedMps / maxSpeed, 1);
                 const hsl = hexToHsl(baseHex);
-                const sBoost = factor * 30;
-                const newS = Math.max(15, Math.min(hsl.s + sBoost, 100));
-                const lBoost = factor * 25;
-                const newL = Math.max(25, Math.min(hsl.l + lBoost, 90));
+                // 增加饱和度提升幅度
+                const sBoost = factor * 50;
+                const newS = Math.max(20, Math.min(hsl.s + sBoost, 100));
+                // 亮度提升更明显
+                const lBoost = factor * 35;
+                const newL = Math.max(25, Math.min(hsl.l + lBoost, 95));
                 return hslToHex(hsl.h, newS, newL);
             }
 
             function calculateWeight(alt) {
-                if (alt == null || isNaN(alt) || alt < 0) return 2;
-                const minW = 1.5,
-                    maxW = 8;
+                if (alt == null || isNaN(alt) || alt < 0) return 3; // 最小粗度从1.5提升到3
+                const minW = 3,
+                    maxW = 12; // 最大粗度从8提升到12
                 const altFactor = Math.min(alt / 12000, 1);
                 return minW + (maxW - minW) * altFactor;
             }
@@ -1956,7 +1891,7 @@
                 ], {
                     color: color,
                     weight: weight,
-                    opacity: 0.92,
+                    opacity: 1.0, // 完全实色，更鲜艳
                     lineCap: 'round',
                     lineJoin: 'round',
                     className: 'route-line',
@@ -2012,7 +1947,6 @@
                 for (const [icao, data] of Object.entries(trackedAircraft)) {
                     const state = allAircraftStates.find(s => s.icao24 === icao);
                     if (!state || state.latitude == null) {
-                        // 檢查是否超時（60秒）
                         if (data.is_active && data.last_updated && (now - data.last_updated * 1000) > STALE_TIMEOUT) {
                             data.is_active = false;
                         }
@@ -2092,20 +2026,25 @@
             }
 
             // ============================================================
-            //  10. 飛機標記（箭頭，無脈衝，手機版放大）
+            //  10. 飛機標記（箭頭，含超時紅色警告）
             // ============================================================
-            function createAircraftIcon(angle, color, isTracked, size) {
+            function createAircraftIcon(angle, color, isTracked, size, isWarning) {
                 const isMobile = window.innerWidth <= 768;
                 const s = isTracked ? (size || (isMobile ? 34 : 28)) : (size || (isMobile ? 28 : 22));
                 const strokeW = isTracked ? 2 : 1.5;
+                const fillColor = isWarning ? '#ff0000' : color;
+                const strokeColor = isWarning ? '#ff4444' : '#ffffff';
+                const strokeWidth = isWarning ? strokeW + 1 : strokeW;
                 const svg = `
                     <svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 32 32">
-                        <polygon points="16,1 27,18 20,15 16,26 12,15 5,18" fill="${color}" stroke="#ffffff" stroke-width="${strokeW}" stroke-linejoin="round" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.5))"/>
+                        <polygon points="16,1 27,18 20,15 16,26 12,15 5,18" fill="${fillColor}" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linejoin="round" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.5))"/>
                         <circle cx="16" cy="13" r="2.5" fill="#ffffff" opacity="0.6"/>
+                        ${isWarning ? '<circle cx="16" cy="13" r="8" fill="none" stroke="#ff0000" stroke-width="1.5" opacity="0.5" />' : ''}
                     </svg>
                 `;
+                const cls = `aircraft-icon ${isTracked ? 'tracked' : ''} ${isWarning ? 'warning' : ''}`;
                 return L.divIcon({
-                    html: `<div class="aircraft-icon ${isTracked ? 'tracked' : ''}" style="transform:rotate(${angle}deg);width:${s}px;height:${s}px;display:flex;align-items:center;justify-content:center;">${svg}</div>`,
+                    html: `<div class="${cls}" style="transform:rotate(${angle}deg);width:${s}px;height:${s}px;display:flex;align-items:center;justify-content:center;">${svg}</div>`,
                     className: '',
                     iconSize: [s, s],
                     iconAnchor: [s / 2, s / 2],
@@ -2113,14 +2052,15 @@
             }
 
             // ----- 更新標記 -----
-            function buildPopupContent(icao, callsign, alt, vel, color) {
+            function buildPopupContent(icao, callsign, alt, vel, color, isWarning) {
                 const trackLabel = trackedAircraft[icao] ? '停止追蹤' : '追蹤此飛機';
-                return `<b>${callsign||'N/A'}</b><br><small>${icao}</small><br>` +
+                const warnLabel = isWarning ? ' ⚠️ 超過3分鐘未更新' : '';
+                return `<b>${callsign||'N/A'}${warnLabel}</b><br><small>${icao}</small><br>` +
                     `高度: ${formatAlt(alt)} | 速度: ${formatSpd(vel)}<br>` +
-                    `<button onclick="window._toggleTrack('${icao}')" style="margin-top:6px;padding:5px 12px;background:${color||'#4da6ff'};border:none;border-radius:6px;color:#fff;cursor:pointer;font-weight:600;font-size:12px;">${trackLabel}</button>`;
+                    `<button onclick="window._toggleTrack('${icao}')" style="margin-top:6px;padding:5px 12px;background:${isWarning ? '#ff0000' : (color||'#4da6ff')};border:none;border-radius:6px;color:#fff;cursor:pointer;font-weight:600;font-size:12px;">${trackLabel}</button>`;
             }
 
-            function buildAircraftTooltipContent(state, isTracked, trackedData) {
+            function buildAircraftTooltipContent(state, isTracked, trackedData, isWarning) {
                 if (!showLabels) return '';
                 let parts = [];
                 const callsign = state.callsign || state.icao24;
@@ -2135,6 +2075,7 @@
                 }
                 if (alt) parts.push(alt);
                 if (spd) parts.push(spd);
+                if (isWarning) parts.push('⚠️超時');
                 if (parts.length === 0) parts.push(state.icao24);
                 return parts.join(' · ');
             }
@@ -2159,11 +2100,10 @@
             }
 
             function updateAircraftMarkers() {
-                // ---- 1. 清理超時飛機（60秒未更新） ----
                 const now = Date.now();
+
                 allAircraftStates = allAircraftStates.filter(s => {
                     if (now - s.lastSeen > STALE_TIMEOUT) {
-                        // 同時移除對應的標記（如果存在）
                         if (aircraftMarkers[s.icao24]) {
                             map.removeLayer(aircraftMarkers[s.icao24]);
                             delete aircraftMarkers[s.icao24];
@@ -2173,19 +2113,37 @@
                     return true;
                 });
 
-                // ---- 2. 更新標記 ----
+                const toStop = [];
+                for (const [icao, trackedData] of Object.entries(trackedAircraft)) {
+                    if (!trackedData.is_active) continue;
+                    let lastSeenTime;
+                    const state = allAircraftStates.find(s => s.icao24 === icao);
+                    if (state) {
+                        lastSeenTime = state.lastSeen;
+                    } else {
+                        lastSeenTime = trackedData.last_updated * 1000;
+                    }
+                    if (now - lastSeenTime > STALE_TIMEOUT) {
+                        toStop.push(icao);
+                    }
+                }
+                for (const icao of toStop) {
+                    stopTracking(icao);
+                }
+
                 const bounds = map.getBounds();
                 const visible = allAircraftStates.filter(s => s.latitude && bounds.contains([s.latitude, s.longitude]))
                     .slice(0, MAX_VISIBLE_AIRCRAFT);
                 const newMarkers = {};
                 const processedIcaos = new Set();
 
-                // 處理追蹤飛機（只顯示活躍的）
                 for (const [icao, trackedData] of Object.entries(trackedAircraft)) {
-                    if (!trackedData.is_active) continue; // 跳過不活躍的
+                    if (!trackedData.is_active) continue;
                     processedIcaos.add(icao);
+
                     let state = allAircraftStates.find(s => s.icao24 === icao);
                     let lat, lng, alt, vel, callsign, track;
+                    let lastSeenTime;
                     if (state && state.latitude != null) {
                         lat = state.latitude;
                         lng = state.longitude;
@@ -2193,8 +2151,8 @@
                         vel = state.velocity;
                         callsign = state.callsign;
                         track = state.true_track;
+                        lastSeenTime = state.lastSeen;
                     } else if (trackedData.positions.length > 0) {
-                        // 如果沒有當前數據但還有歷史位置（且不活躍的情況已被跳過），這裡不會執行
                         const lastPos = trackedData.positions[trackedData.positions.length - 1];
                         lat = lastPos.lat;
                         lng = lastPos.lng;
@@ -2202,16 +2160,21 @@
                         vel = lastPos.vel;
                         callsign = trackedData.callsign;
                         track = lastPos.track;
+                        lastSeenTime = trackedData.last_updated * 1000;
                     } else continue;
 
-                    const color = trackedData.routeColor;
+                    const isWarning = (now - lastSeenTime) > WARNING_TIMEOUT;
+                    const color = isWarning ? '#ff0000' : trackedData.routeColor;
                     const angle = getAircraftAngle(state, trackedData);
                     const size = trackedData.is_active ? 30 : 24;
-                    const icon = createAircraftIcon(angle, color, true, size);
+                    const icon = createAircraftIcon(angle, color, true, size, isWarning);
 
-                    const tooltipContent = buildAircraftTooltipContent({ callsign, baro_altitude: alt, velocity: vel,
-                        icao24: icao }, true, trackedData);
-                    const popupContent = buildPopupContent(icao, callsign, alt, vel, color);
+                    const tooltipContent = buildAircraftTooltipContent(
+                        { callsign, baro_altitude: alt, velocity: vel, icao24: icao },
+                        true, trackedData, isWarning
+                    );
+                    const popupContent = buildPopupContent(icao, callsign, alt, vel, color, isWarning);
+                    const tooltipClass = `aircraft-tooltip tracked${isWarning ? ' warning' : ''}`;
 
                     if (aircraftMarkers[icao]) {
                         const marker = aircraftMarkers[icao];
@@ -2222,7 +2185,7 @@
                             marker.bindTooltip(tooltipContent, {
                                 permanent: true,
                                 direction: 'top',
-                                className: 'aircraft-tooltip tracked',
+                                className: tooltipClass,
                                 offset: [0, -12]
                             });
                         }
@@ -2235,7 +2198,7 @@
                             marker.bindTooltip(tooltipContent, {
                                 permanent: true,
                                 direction: 'top',
-                                className: 'aircraft-tooltip tracked',
+                                className: tooltipClass,
                                 offset: [0, -12]
                             });
                         }
@@ -2244,21 +2207,21 @@
                     }
                 }
 
-                // 普通飛機（可見範圍內且未追蹤）
                 for (const state of visible) {
                     const icao = state.icao24;
                     if (processedIcaos.has(icao)) continue;
-                    // 如果該飛機被追蹤但已不活躍，也不顯示普通標記
                     if (trackedAircraft[icao] && !trackedAircraft[icao].is_active) continue;
                     processedIcaos.add(icao);
 
+                    const isWarning = (now - state.lastSeen) > WARNING_TIMEOUT;
+                    const color = isWarning ? '#ff0000' : '#4da6ff';
                     const angle = getAircraftAngle(state, null);
-                    const color = '#4da6ff';
-                    const icon = createAircraftIcon(angle, color, false, 22);
+                    const icon = createAircraftIcon(angle, color, false, 22, isWarning);
 
-                    const tooltipContent = buildAircraftTooltipContent(state, false, null);
+                    const tooltipContent = buildAircraftTooltipContent(state, false, null, isWarning);
                     const popupContent = buildPopupContent(icao, state.callsign, state.baro_altitude, state.velocity,
-                        '#4da6ff');
+                        color, isWarning);
+                    const tooltipClass = `aircraft-tooltip${isWarning ? ' warning' : ''}`;
 
                     if (aircraftMarkers[icao]) {
                         const marker = aircraftMarkers[icao];
@@ -2269,7 +2232,7 @@
                             marker.bindTooltip(tooltipContent, {
                                 permanent: true,
                                 direction: 'top',
-                                className: 'aircraft-tooltip',
+                                className: tooltipClass,
                                 offset: [0, -10]
                             });
                         }
@@ -2282,7 +2245,7 @@
                             marker.bindTooltip(tooltipContent, {
                                 permanent: true,
                                 direction: 'top',
-                                className: 'aircraft-tooltip',
+                                className: tooltipClass,
                                 offset: [0, -10]
                             });
                         }
@@ -2291,7 +2254,6 @@
                     }
                 }
 
-                // 清理不再需要的標記
                 Object.keys(aircraftMarkers).forEach(icao => {
                     if (!newMarkers[icao] && !trackedAircraft[icao]) {
                         map.removeLayer(aircraftMarkers[icao]);
@@ -2309,7 +2271,7 @@
             });
 
             // ============================================================
-            //  11. 列表渲染
+            //  11. 列表渲染 – 增加獨立取消按鈕 & 顯示座標
             // ============================================================
             function renderTrackedList() {
                 const entries = Object.entries(trackedAircraft);
@@ -2318,23 +2280,47 @@
                         '<div class="empty-state"><span class="icon">📡</span>尚未追蹤飛機</div>';
                     return;
                 }
+                const now = Date.now();
                 trackedListEl.innerHTML = entries.map(([icao, d]) => {
                     const lastPos = d.positions[d.positions.length - 1];
                     const alt = formatAlt(lastPos?.alt);
                     const vel = formatSpd(lastPos?.vel != null ? lastPos.vel : d.computed_velocity);
                     const velLabel = (lastPos?.vel == null && d.computed_velocity != null) ? `⚡${vel}` : vel;
                     const isSelected = selectedTrackedIcao === icao;
-                    const statusClass = d.is_active ? 'active' : 'inactive';
-                    return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${d.routeColor}" onclick="window._selectTracked('${icao}')">
-                        <div><span class="status-dot ${statusClass}"></span><span class="callsign">${d.callsign}</span> <small style="color:#8890a0;">${icao}</small></div>
-                        <div class="meta">
+                    const state = allAircraftStates.find(s => s.icao24 === icao);
+                    let lastSeenTime;
+                    if (state) {
+                        lastSeenTime = state.lastSeen;
+                    } else {
+                        lastSeenTime = d.last_updated * 1000;
+                    }
+                    const isWarning = (now - lastSeenTime) > WARNING_TIMEOUT;
+                    const statusClass = d.is_active ? (isWarning ? 'warning' : 'active') : 'inactive';
+                    const warnBadge = isWarning ? ' ⚠️' : '';
+                    return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${isWarning ? '#ff0000' : d.routeColor}">
+                        <button class="stop-btn" data-icao="${icao}" title="停止追蹤">✕</button>
+                        <div onclick="window._selectTracked('${icao}')">
+                            <span class="status-dot ${statusClass}"></span><span class="callsign">${d.callsign}${warnBadge}</span> <small style="color:#8890a0;">${icao}</small>
+                        </div>
+                        <div class="meta" onclick="window._selectTracked('${icao}')">
                             <span>📍 ${d.positions.length} 點</span>
                             <span>⬆ ${alt}</span>
                             <span>💨 ${velLabel}</span>
+                            ${isWarning ? '<span style="color:#ff4444;">⏰ 超過3分鐘</span>' : ''}
                         </div>
                         ${d.computed_velocity != null && lastPos?.vel == null ? '<div style="font-size:10px;color:#ffd93d;margin-top:2px;">⚠️ 速度為計算值</div>' : ''}
                     </div>`;
                 }).join('');
+
+                document.querySelectorAll('.tracked-card .stop-btn').forEach(btn => {
+                    btn.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        const icao = this.dataset.icao;
+                        if (icao && trackedAircraft[icao]) {
+                            stopTracking(icao);
+                        }
+                    });
+                });
             }
 
             window._toggleTrack = (icao) => {
@@ -2380,20 +2366,27 @@
             }
 
             // ============================================================
-            //  13. 代理 UI + 预设城市
+            //  13. 代理 UI – 顯示座標而非URL
             // ============================================================
             function renderProxyList() {
                 if (!proxyList.length) {
                     proxyListEl.innerHTML = '<div style="color:#556;text-align:center;padding:12px;">尚無代理，請添加</div>';
                     return;
                 }
-                proxyListEl.innerHTML = proxyList.map((p, idx) => `
-                    <div class="proxy-item">
-                        <span class="url">${p.url}</span>
-                        <button class="toggle ${p.enabled ? 'active' : ''}" data-action="toggle" data-index="${idx}" title="啟用/停用"></button>
-                        <button class="btn-del" data-action="delete" data-index="${idx}" title="刪除">✕</button>
-                    </div>
-                `).join('');
+                proxyListEl.innerHTML = proxyList.map((p, idx) => {
+                    const parsed = parseProxyUrl(p.url);
+                    let display = p.url;
+                    if (parsed) {
+                        display = `📍 (${parsed.lat.toFixed(4)}, ${parsed.lng.toFixed(4)})`;
+                    }
+                    return `
+                        <div class="proxy-item">
+                            <span class="url" title="${p.url}">${display}</span>
+                            <button class="toggle ${p.enabled ? 'active' : ''}" data-action="toggle" data-index="${idx}" title="啟用/停用"></button>
+                            <button class="btn-del" data-action="delete" data-index="${idx}" title="刪除">✕</button>
+                        </div>
+                    `;
+                }).join('');
                 const total = proxyList.length;
                 const enabled = proxyList.filter(p => p.enabled).length;
                 let footer = proxyListEl.parentNode.querySelector('.proxy-footer');
@@ -2405,7 +2398,6 @@
                 footer.textContent = `共 ${total} 個代理，已啟用 ${enabled} 個`;
             }
 
-            // 渲染预设城市按钮
             function renderPresetCities() {
                 presetCitiesContainer.innerHTML = '';
                 PRESET_CITIES.forEach(city => {
@@ -2421,7 +2413,6 @@
                 });
             }
 
-            // 添加预设城市代理
             function addPresetProxy(lat, lng, name) {
                 const url = `https://api.airplanes.live/v2/point/${lat}/${lng}/250`;
                 if (proxyList.some(p => p.url === url)) {
@@ -2576,7 +2567,6 @@
                 const lngFixed = lng.toFixed(4);
                 const url = `https://api.airplanes.live/v2/point/${lat}/${lng}/250`;
 
-                // 檢查是否已存在
                 const exists = proxyList.some(p => p.url === url);
 
                 const content = `
@@ -2659,17 +2649,44 @@
                     trackedListEl.innerHTML =
                         '<div class="empty-state"><span class="icon">🔍</span>無匹配結果</div>';
                 } else {
+                    const now = Date.now();
                     trackedListEl.innerHTML = entries.map(([icao, d]) => {
                         const lastPos = d.positions[d.positions.length - 1];
                         const alt = formatAlt(lastPos?.alt);
                         const vel = formatSpd(lastPos?.vel != null ? lastPos.vel : d.computed_velocity);
                         const isSelected = selectedTrackedIcao === icao;
-                        const statusClass = d.is_active ? 'active' : 'inactive';
-                        return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${d.routeColor}" onclick="window._selectTracked('${icao}')">
-                            <div><span class="status-dot ${statusClass}"></span><span class="callsign">${d.callsign}</span> <small style="color:#8890a0;">${icao}</small></div>
-                            <div class="meta"><span>📍 ${d.positions.length} 點</span><span>⬆ ${alt}</span><span>💨 ${vel}</span></div>
+                        const state = allAircraftStates.find(s => s.icao24 === icao);
+                        let lastSeenTime;
+                        if (state) {
+                            lastSeenTime = state.lastSeen;
+                        } else {
+                            lastSeenTime = d.last_updated * 1000;
+                        }
+                        const isWarning = (now - lastSeenTime) > WARNING_TIMEOUT;
+                        const statusClass = d.is_active ? (isWarning ? 'warning' : 'active') : 'inactive';
+                        const warnBadge = isWarning ? ' ⚠️' : '';
+                        return `<div class="tracked-card${isSelected?' selected':''}" style="border-left:3px solid ${isWarning ? '#ff0000' : d.routeColor}">
+                            <button class="stop-btn" data-icao="${icao}" title="停止追蹤">✕</button>
+                            <div onclick="window._selectTracked('${icao}')">
+                                <span class="status-dot ${statusClass}"></span><span class="callsign">${d.callsign}${warnBadge}</span> <small style="color:#8890a0;">${icao}</small>
+                            </div>
+                            <div class="meta" onclick="window._selectTracked('${icao}')">
+                                <span>📍 ${d.positions.length} 點</span>
+                                <span>⬆ ${alt}</span>
+                                <span>💨 ${vel}</span>
+                                ${isWarning ? '<span style="color:#ff4444;">⏰ 超過3分鐘</span>' : ''}
+                            </div>
                         </div>`;
                     }).join('');
+                    document.querySelectorAll('.tracked-card .stop-btn').forEach(btn => {
+                        btn.addEventListener('click', function(e) {
+                            e.stopPropagation();
+                            const icao = this.dataset.icao;
+                            if (icao && trackedAircraft[icao]) {
+                                stopTracking(icao);
+                            }
+                        });
+                    });
                 }
             });
 
@@ -2709,10 +2726,11 @@
 
             fetchAircraftStates();
 
-            console.log('✈️ 漸層軌跡追蹤器已啟動（預設無圓圈，超時60秒移除）');
+            console.log('✈️ 漸層軌跡追蹤器已啟動 (三項改進)');
+            console.log(`⏰ 警告閾值: ${WARNING_TIMEOUT/1000}秒 → 箭頭變紅`);
+            console.log(`⏰ 移除閾值: ${STALE_TIMEOUT/1000}秒 → 從地圖移除`);
             console.log(`🌐 已載入 ${CITY_ZONES.length} 個城市探測點 (全部隱藏)`);
             console.log(`📡 總代理數: ${proxyList.length}，已啟用: ${proxyList.filter(p=>p.enabled).length}`);
-            console.log(`⚙️ 設定: 最大顯示=${MAX_VISIBLE_AIRCRAFT}, 代理間隔=${PROXY_REQUEST_INTERVAL}s, 刷新間隔=${REFRESH_INTERVAL}s`);
 
         })();
     </script>
